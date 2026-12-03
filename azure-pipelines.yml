@@ -1,4 +1,5 @@
-# Un tag vX.Y.Z publica el paquete en el registro público de npm con pnpm publish (ADR 0013).
+# Verifica el paquete en main, en los PR y en cada tag vX.Y.Z. No publica: la publicación en npm es manual
+# con pnpm publish (ADR 0013, README «Publicar una versión»).
 trigger:
   branches:
     include: [main]
@@ -22,10 +23,13 @@ steps:
     displayName: Habilitar pnpm
 
   - script: pnpm install --frozen-lockfile
-    displayName: Dependencias de desarrollo (eslint para probar las plantillas)
+    displayName: Dependencias de desarrollo (eslint para las plantillas y vitepress para el sitio)
 
   - script: pnpm test
     displayName: Tests del CLI y de las plantillas
+
+  - script: pnpm docs:build
+    displayName: Sitio de documentación (enlaces rotos y fuentes ilegibles rompen el build)
 
   # El paquete se exige a sí mismo el modo estricto; los proyectos instalados usan advertencias.
   - script: ./harness/init.sh --quick --strict

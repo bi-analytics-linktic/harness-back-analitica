@@ -906,3 +906,87 @@ describe('arness (general)', () => {
     assert.match(res.stderr, /arness init/);
   });
 });
+
+describe('sitio de documentación', async () => {
+  const { parseChecks, groupNovedades, listAdrs } = await import('../docs/.vitepress/catalog.mjs');
+  const { linkSources, collectionPages, singlePages, COLLECTIONS } = await import('../docs/.vitepress/sources.mjs');
+  const initShSource = fs.readFileSync(path.join(PKG_ROOT, 'harness/init.sh'), 'utf8');
+  const checks = parseChecks(initShSource);
+  const byId = new Map(checks.map((c) => [c.id, c]));
+
+  it('lista cada id que emite init.sh, con su nivel', () => {
+    const ID = '[a-z]+\\.[a-z0-9-]+';
+    const emitted = new Set(
+      [
+        ...initShSource.matchAll(new RegExp(`\\b(?:issue|crit|need_file|need_dir|run_step) (${ID})\\b`, 'g')),
+        ...initShSource.matchAll(new RegExp(`\\bwarn ".*" (${ID})\\b`, 'g')),
+        ...initShSource.matchAll(new RegExp(`\\bout\\("(${ID})"`, 'g')),
+      ].map((m) => m[1]),
+    );
+    assert.deepEqual([...byId.keys()].sort(), [...emitted].sort());
+    assert.equal(byId.get('git.env-tracked').level, 'critical');
+    assert.equal(byId.get('security.cors-sdk').level, 'issue');
+    assert.equal(byId.get('decisions.proposed').level, 'notice');
+    for (const check of checks) {
+      assert.ok(check.messages.length, `${check.id}: sin mensaje`);
+      for (const message of check.messages) assert.doesNotMatch(message, /\$|\\"/, `${check.id}: ${message}`);
+    }
+  });
+
+  it('cada check del catálogo de novedades tiene su entrada', () => {
+    const catalog = JSON.parse(fs.readFileSync(path.join(PKG_ROOT, CATALOG), 'utf8'));
+    for (const id of catalog.novedades.flatMap((n) => n.checks)) assert.ok(byId.has(id), id);
+    const versions = groupNovedades(catalog).map((g) => g.version);
+    assert.deepEqual(versions, [...versions].sort((a, b) => b.localeCompare(a, undefined, { numeric: true })));
+  });
+
+  it('cada ADR tiene título, estado y fila en el índice', () => {
+    const index = fs.readFileSync(path.join(PKG_ROOT, 'docs/adr/README.md'), 'utf8');
+    const adrs = listAdrs(path.join(PKG_ROOT, 'docs/adr'));
+    assert.equal(adrs.length, fs.readdirSync(path.join(PKG_ROOT, 'docs/adr')).filter((f) => /^\d{4}-/.test(f)).length);
+    for (const adr of adrs) {
+      assert.ok(adr.title && adr.status, adr.file);
+      assert.ok(index.includes(`](${adr.file})`), `${adr.file} no está en docs/adr/README.md`);
+    }
+  });
+
+  it('convierte las rutas del harness en enlaces y deja intacto el código', () => {
+    const adrs = [{ number: '0028', slug: '0028-cors-con-origenes-del-iam' }];
+    const source = [
+      'Sigue `harness/playbooks/new-endpoint.md` y `harness/reference/sql.md` (ADR 0028).',
+      'Ver [la guía](../../CONTRIBUTING.md#x) y `src/main.ts`.',
+      '```bash',
+      'cat `harness/playbooks/new-endpoint.md` # ADR 0028',
+      '```',
+    ].join('\n');
+    const [linked, unlinked, fence, code] = linkSources(source, adrs).split('\n');
+    assert.match(linked, /\[`harness\/playbooks\/new-endpoint\.md`\]\(\/recetas\/new-endpoint\)/);
+    assert.match(linked, /\[`harness\/reference\/sql\.md`\]\(\/tecnicas\/sql\)/);
+    assert.match(linked, /\[ADR 0028\]\(\/adr\/0028-cors-con-origenes-del-iam\)/);
+    assert.equal(unlinked, 'Ver la guía (`../../CONTRIBUTING.md#x`) y `src/main.ts`.');
+    assert.equal(fence, '```bash');
+    assert.equal(code, 'cat `harness/playbooks/new-endpoint.md` # ADR 0028');
+  });
+
+  it('publica cada archivo del harness desde su fuente, sin copiarlo', () => {
+    for (const [name, { dir, entry }] of Object.entries(COLLECTIONS)) {
+      const abs = path.join(PKG_ROOT, dir);
+      const expected = entry
+        ? fs.readdirSync(abs).filter((d) => fs.existsSync(path.join(abs, d, entry)))
+        : fs.readdirSync(abs).filter((f) => f.endsWith('.md')).map((f) => f.replace(/\.md$/, ''));
+      const pages = collectionPages(name);
+      assert.deepEqual(pages.map((p) => p.slug).sort(), expected.sort(), name);
+      for (const page of pages) assert.match(page.content, /^# /m, `${name}/${page.slug}: sin título`);
+    }
+    const seguridad = collectionPages('agentes').find((p) => p.slug === 'seguridad');
+    assert.match(seguridad.content, /\*\*Modelo recomendado:\*\* opus/);
+    assert.doesNotMatch(seguridad.content, /^---\nname:/);
+    const cli = singlePages().find((p) => p.slug === 'cli');
+    assert.match(cli.content, /arness doctor/);
+  });
+
+  it('el sitio no entra en el paquete publicado', () => {
+    const { files } = JSON.parse(fs.readFileSync(path.join(PKG_ROOT, 'package.json'), 'utf8'));
+    assert.ok(!files.some((f) => f.replace(/^!/, '').startsWith('docs')), files.join(', '));
+  });
+});

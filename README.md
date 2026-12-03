@@ -9,6 +9,15 @@ Harness de agentes IA para los **backends NestJS de analítica**. Funciona con C
 
 Se publica en el **registro público de npm** como `@bi-analytics/arness-back` (ADR 0013); cada versión tiene además su tag git `vX.Y.Z`. Las **decisiones de cada proyecto** (`harness/decisiones/`) quedan en el repo que lo instala, y el paquete nunca las modifica.
 
+## Documentación
+
+El sitio de documentación (VitePress, ADR 0029) reúne la guía, las reglas, los chequeos de `init.sh`, las recetas, los agentes, las novedades por versión, las decisiones y la **hoja de ruta** con lo que falta. Se genera desde los mismos archivos que lee el agente. Para verlo en local, desde este repo:
+
+```bash
+pnpm install
+pnpm docs:dev      # http://localhost:5173
+```
+
 ## Requisitos
 
 - Node.js ≥ 20, pnpm y git.
@@ -21,7 +30,8 @@ pnpm view @bi-analytics/arness-back version
 
 ## Instalación
 
-Elige el caso según el estado del repo donde vas a instalarlo. En los comandos, `0.2.0` es la versión; usa la última de [CHANGELOG.md](CHANGELOG.md).
+<!-- #region instalacion -->
+Elige el caso según el estado del repo donde vas a instalarlo. En los comandos, `X.Y.Z` es la versión: usa la última publicada (`pnpm view @bi-analytics/arness-back version`).
 
 ### A. Repo nuevo, antes de crear el proyecto NestJS (sin `package.json`)
 
@@ -30,7 +40,7 @@ Elige el caso según el estado del repo donde vas a instalarlo. En los comandos,
 ```bash
 cd mi-backend                       # carpeta del nuevo backend (con git init hecho)
 
-pnpm dlx @bi-analytics/arness-back@0.2.0 init
+pnpm dlx @bi-analytics/arness-back@X.Y.Z init
 
 ./harness/init.sh                   # debe quedar en verde (modo solo harness)
 ```
@@ -40,7 +50,7 @@ Después, pide a tu agente **"crea la base del proyecto NestJS"** (skill `nest-b
 ### B. Proyecto que ya tiene `package.json`
 
 ```bash
-pnpm add -D @bi-analytics/arness-back@0.2.0
+pnpm add -D @bi-analytics/arness-back@X.Y.Z
 pnpm arness init
 ./harness/init.sh
 ```
@@ -66,9 +76,11 @@ harness/
 └── progress.md         ← del repo, no versionado
 AGENTS.md → harness/AGENTS.md · CLAUDE.md · GEMINI.md · .cursor/rules/ · .claude/{agents,skills} · .agents/skills
 ```
+<!-- #endregion instalacion -->
 
 ## Uso diario
 
+<!-- #region uso-diario -->
 ```bash
 ./harness/init.sh                                   # o: pnpm arness verify
 pnpm arness doctor                                  # novedades por adoptar y hallazgos (no modifica nada)
@@ -106,18 +118,20 @@ Cada versión declara sus novedades en `harness/reference/novedades.json` (tipo 
 - el resto de los hallazgos de `init.sh`, por categoría.
 
 `--json` da el mismo resultado para agentes y pipelines; `--since 0.2.0` muestra solo lo posterior a esa versión; `--full` incluye lint, build, tests y health. Nunca termina en 1 por novedades sin adoptar, solo por críticos.
+<!-- #endregion uso-diario -->
 
 ## Actualizar a una versión nueva
 
+<!-- #region actualizar -->
 `pnpm outdated @bi-analytics/arness-back` muestra si hay una versión nueva.
 
 ```bash
-pnpm add -D @bi-analytics/arness-back@0.3.0
+pnpm add -D @bi-analytics/arness-back@X.Y.Z
 pnpm arness sync --dry-run --diff   # ver qué cambiaría, línea a línea
 pnpm arness sync                    # aplicar (respalda la versión anterior)
 pnpm arness doctor                  # novedades de la versión nueva y cómo adoptarlas
 ./harness/init.sh
-git add -A && git commit -m "chore(harness): update to v0.3.0"
+git add -A && git commit -m "chore(harness): update to vX.Y.Z"
 ```
 
 Actualizar **no rompe un proyecto que funciona**: las reglas nuevas aparecen como advertencias y cada versión trae una sección "Para proyectos existentes" en el CHANGELOG. Para volver atrás: `pnpm arness rollback`.
@@ -127,17 +141,23 @@ Actualizar **no rompe un proyecto que funciona**: las reglas nuevas aparecen com
 - antes de escribir guarda la base anterior en `harness/.arness-backup/` (los últimos 3, ignorados en git), que `arness rollback` restaura;
 - si alguien editó un archivo de la base, **se detiene**. Ese cambio debe registrarse como decisión del repo o proponerse a este paquete (`--force` sobrescribe);
 - con `--copy` crea copias en lugar de enlaces simbólicos, útil en Windows sin symlinks. `init` lo hace solo si no puede crear el enlace.
+<!-- #endregion actualizar -->
 
 ## Desarrollo del paquete
 
+<!-- #region publicar -->
 ```bash
 pnpm test               # tests del CLI (node --test)
 ./harness/init.sh       # en este repo verifica el harness y el CLI, no un proyecto NestJS
 pnpm pack:check         # archivos que se instalan
+pnpm docs:dev           # sitio de documentación en local
+pnpm docs:build         # compila el sitio; falla con enlaces rotos (también en CI)
 ```
 
 - La base que se distribuye es todo `harness/`, salvo las decisiones numeradas y `progress.md`. **El paquete es público:** nada de secretos, datos de clientes ni información interna sensible.
 - Las decisiones de diseño **del harness** están en `docs/adr/` y no se instalan.
+- **Lo que falta del paquete se anota en `docs/hoja-de-ruta.md`** (página *Hoja de ruta* del sitio): es la única lista de trabajo abierto. Al cerrar una tarea que deja algo pendiente, agrega la fila ahí.
+- El sitio vive en `docs/` y no entra en el paquete. Sus páginas de referencia, recetas, agentes, skills, chequeos y novedades se generan desde `harness/`, `init.sh` y `novedades.json`: no las copies a mano.
 
 ### Publicar una versión
 
@@ -155,3 +175,4 @@ Requiere una cuenta npm con permiso de escritura en el scope `@bi-analytics` (`p
 Una versión publicada no se puede reemplazar: si algo sale mal, publica una nueva.
 
 El CI (`azure-pipelines.yml`) corre los tests y valida que el tag coincida con `package.json`.
+<!-- #endregion publicar -->

@@ -28,7 +28,10 @@
   "scripts": {
     "test": "node --test",
     "verify": "./harness/init.sh",
-    "pack:check": "pnpm pack --dry-run"
+    "pack:check": "pnpm pack --dry-run",
+    "docs:dev": "vitepress dev docs",
+    "docs:build": "vitepress build docs",
+    "docs:preview": "vitepress preview docs"
   },
   "engines": {
     "node": ">=20"
@@ -42,6 +45,7 @@
   ],
   "license": "UNLICENSED",
   "devDependencies": {
-    "eslint": "^9.39.5"
+    "eslint": "^9.39.5",
+    "vitepress": "^1.6.4"
   }
 }

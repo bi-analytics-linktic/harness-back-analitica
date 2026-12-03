@@ -32,3 +32,4 @@ Decisiones de diseño **del paquete `@bi-analytics/arness-back`**. No se instala
 | [0026](0026-clases-de-variables-en-env.md) | `.env` solo con secretos, valores por entorno y toggles | Aceptada (`CORS_ORIGINS` retirada por 0028) | 2026-12-02 |
 | [0027](0027-agente-de-seguridad.md) | Agente de seguridad que lanza el usuario | Aceptada | 2026-12-02 |
 | [0028](0028-cors-con-origenes-del-iam.md) | CORS con los orígenes del IAM (`@bi/iam-sdk` 1.2.0+) | Aceptada | 2026-12-03 |
+| [0029](0029-sitio-de-documentacion-con-vitepress.md) | Sitio de documentación del harness con VitePress | Aceptada | 2026-12-03 |

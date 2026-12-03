@@ -5,6 +5,17 @@ Formato basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y 
 - **minor:** reglas, playbooks, skills o checks nuevos compatibles;
 - **patch:** correcciones.
 
+## [Sin publicar]
+
+### Agregado
+- **Sitio de documentación con VitePress** (ADR 0029), en `docs/`: guía, reglas, chequeos de `init.sh`, CLI, novedades por versión, changelog, referencias técnicas, recetas, agentes, skills, decisiones y hoja de ruta. Se genera desde los archivos del harness, sin copias; `pnpm docs:dev` y `pnpm docs:build`. No entra en el paquete.
+- `docs/hoja-de-ruta.md`: única lista de trabajo abierto del paquete.
+- Tests del sitio en `test/cli.test.mjs`; el CI compila el sitio.
+
+### Cambiado
+- README: las versiones de ejemplo pasan a `X.Y.Z` y sus secciones de instalación, uso, actualización y publicación se reutilizan en el sitio.
+- `azure-pipelines.yml`: el comentario de cabecera ya no dice que un tag publica el paquete (la publicación es manual).
+
 ## [1.0.0] - 2026-11-11
 
 ### Cambiado (incompatible)
