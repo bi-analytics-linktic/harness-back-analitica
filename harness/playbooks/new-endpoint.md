@@ -26,7 +26,7 @@ Si falta información, pregunta. No inventes columnas, tablas ni reglas.
 2. `<endpoint>.entity.ts`: el tipo de la fila, derivado de las columnas.
 3. `<endpoint>-query.dto.ts`: los params HTTP con `class-validator` (`@IsOptional`, `@IsDateString`, `@IsInt`, `@Min`, `@Max`, `@IsIn`).
 4. `<endpoint>-filters.dto.ts`: los filtros normalizados (fechas como `Date`, defaults aplicados, `page`/`pageSize` resueltos).
-5. `<endpoint>.sql.ts`: funciones puras `buildXQuery(filters): { text: string; values: unknown[] }` y, si pagina, `buildXCountQuery(filters)`. Todo valor va como `$n`, y el ORDER BY sale de una allowlist de `columns.ts`.
+5. `<endpoint>.sql.ts`: funciones puras `buildXQuery(filters): { text: string; values: unknown[] }` y, si pagina, `buildXCountQuery(filters)`. Todo valor va como `$n`, las columnas se listan desde `columns.ts` (sin `SELECT *`) y el ORDER BY sale de una allowlist de `columns.ts`. Agrega en SQL y evita el N+1 (`harness/reference/sql.md`).
 6. `<endpoint>.repository.ts`: el token `X_REPOSITORY`, la interfaz `XRepository` y la clase `PgXRepository`, que inyecta el pool de la conexión nombrada.
 7. `<endpoint>.service.ts`: Cache-Aside con `CacheService`, y retorna `{ data, meta? }` junto al estado de caché.
 8. `<endpoint>.controller.ts`: `@IamAuth()` en la clase y `@RequirePermission('<permiso>')` en el handler (AGENTS.md §8), `@Get('<segmento>')`, recibe el DTO, lo convierte en filtros, llama al service y fija `X-Cache`.
@@ -47,9 +47,10 @@ Aplica la regla de agrupación (más de 2 archivos del mismo tipo en una carpeta
 
 ### Postman
 
-Agrega la request en `postman/arness-back.postman_collection.json`, dentro de la carpeta `<cliente>/<modulo>`:
-- `GET {{baseUrl}}/api/v1/<modulo>/<segmento>?param=ejemplo`
-- Sin descripciones largas.
+Agrega la request en `postman/<nombre-proyecto>.postman_collection.json`, dentro de la carpeta `<cliente>` › `<modulo>` (`harness/reference/postman.md`):
+- nombre: el título del reporte en `FRONT.md`;
+- `GET {{baseUrl}}/api/v1/<modulo>/<segmento>?param=ejemplo`, con sus query params y valores de ejemplo válidos;
+- sin headers de autenticación ni credenciales.
 
 ### FRONT.md
 

@@ -3,7 +3,7 @@
 Harness de agentes IA para los **backends NestJS de analítica**. Funciona con Claude Code, Codex, Gemini CLI y Cursor, e incluye:
 - reglas (`AGENTS.md`);
 - verificación de estado (`init.sh`);
-- agentes `lider`, `implementador` y `revisor`;
+- agentes `lider`, `implementador` y `revisor`, y el agente `seguridad` (escaneo de vulnerabilidades que lanza el usuario);
 - la skill `nest-base`;
 - playbooks y referencias.
 

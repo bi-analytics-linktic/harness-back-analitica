@@ -1,9 +1,7 @@
 // @ts-check
-// Fronteras de arquitectura del harness (AGENTS.md §4). Sin dependencias: solo
-// @typescript-eslint/no-restricted-imports con patrones. Se copia a la raíz del proyecto y la
-// importa eslint.config.mjs. Usa una regla distinta de no-restricted-imports (la de `pg`) para que
-// los overrides de una no apaguen la otra. También exporta configBoundaries (process.env solo en
-// src/config/, AGENTS.md §14).
+// Uses @typescript-eslint/no-restricted-imports, not the base no-restricted-imports that guards `pg`:
+// ESLint overrides replace a rule's options, so sharing one rule would let one override turn the
+// other off.
 
 const RULE = '@typescript-eslint/no-restricted-imports';
 
@@ -16,12 +14,12 @@ export const MODULE_ABSOLUTE_IMPORT =
 export const PROCESS_ENV_OUTSIDE_CONFIG =
   'process.env solo se lee en src/config/configuration.ts; usa ConfigService (AGENTS.md §13 y §14).';
 
-/** Niveles de carpeta bajo src/modules/<cliente>/<modulo>/ que se verifican. */
+/** Folder levels checked below src/modules/<client>/<module>/; deeper files are not checked. */
 const MAX_DEPTH = 5;
 
 /**
- * Un archivo a `depth` carpetas bajo la raíz de su módulo sale del módulo con depth + 1 `../`.
- * Desde ahí solo puede llegar a src/common o src/config (dos niveles más arriba: cliente y modules).
+ * A file `depth` folders below its module root leaves the module with depth + 1 `../`. From there
+ * it may only reach src/common or src/config, two more levels up (client and modules).
  */
 const leavesModule = (depth) => `^(\\.\\./){${depth + 1}}(?!\\.\\./\\.\\./(common|config)(/|$))`;
 
@@ -50,8 +48,8 @@ export const architectureBoundaries = [
 ];
 
 /**
- * Configuración centralizada: process.env solo en src/config/. Los tests (specs y test/) pueden
- * preparar variables. Usa no-restricted-properties, que ningún otro override del harness apaga.
+ * Uses no-restricted-properties because no other override of the harness turns it off. Specs may
+ * set variables, so they are excluded.
  * @type {import('eslint').Linter.Config[]}
  */
 export const configBoundaries = [

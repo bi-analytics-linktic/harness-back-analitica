@@ -1,25 +1,5 @@
 // Plantilla del harness → src/config/cors.spec.ts
-import { buildCorsOptions, parseCorsMaxAge, parseCorsOrigins } from './cors';
-
-describe('parseCorsOrigins', () => {
-  it('returns normalized, unique origins', () => {
-    expect(
-      parseCorsOrigins(' https://app.example.com ,http://localhost:4200,https://app.example.com/'),
-    ).toEqual(['https://app.example.com', 'http://localhost:4200']);
-  });
-
-  it.each([
-    ['', /required/],
-    [undefined, /required/],
-    ['*', /wildcards/],
-    ['https://*.example.com', /wildcards/],
-    ['not-a-url', /invalid origin/],
-    ['https://app.example.com/path', /origins only/],
-    ['http://app.example.com', /https/],
-  ])('rejects %p', (raw, message) => {
-    expect(() => parseCorsOrigins(raw)).toThrow(message);
-  });
-});
+import { buildCorsOptions, type IamCorsOrigin, OPEN_CORS_WARNING, parseCorsMaxAge } from './cors.js';
 
 describe('parseCorsMaxAge', () => {
   it('defaults to 600 and validates the range', () => {
@@ -31,23 +11,36 @@ describe('parseCorsMaxAge', () => {
 });
 
 describe('buildCorsOptions', () => {
-  const options = buildCorsOptions(['https://app.example.com'], 600);
-  const decide = (origin: string | undefined): boolean | undefined => {
+  const iamOrigin: IamCorsOrigin = (origin, callback) =>
+    callback(null, origin === 'https://app.example.com');
+
+  const decide = (
+    origin: string | undefined,
+    options = buildCorsOptions(iamOrigin, 600),
+  ): boolean | undefined => {
     let result: boolean | undefined;
-    (
-      options.origin as (
-        o: string | undefined,
-        cb: (e: Error | null, allow?: boolean) => void,
-      ) => void
-    )(origin, (_err, allow) => (result = allow));
+    (options.origin as IamCorsOrigin)(origin, (_err, allow) => (result = allow));
     return result;
   };
 
-  it('allows only origins in the allowlist, with credentials', () => {
+  it('with the IAM origins, allows only what the SDK allows, with credentials', () => {
+    const options = buildCorsOptions(iamOrigin, 600);
+    expect(options.origin).toBe(iamOrigin);
     expect(decide('https://app.example.com')).toBe(true);
     expect(decide('https://evil.example.com')).toBe(false);
-    expect(decide(undefined)).toBe(false);
     expect(options.credentials).toBe(true);
     expect(options.methods).toEqual(['GET', 'POST', 'OPTIONS']);
+    expect(options.maxAge).toBe(600);
+  });
+
+  it('without the IAM origins, is open to any origin and never with credentials', () => {
+    const options = buildCorsOptions(null, 600);
+    expect(options.origin).toBe('*');
+    expect(options.credentials).toBe(false);
+    expect(options.methods).toEqual(['GET', 'POST', 'OPTIONS']);
+  });
+
+  it('names the SDK version that closes it', () => {
+    expect(OPEN_CORS_WARNING).toContain('@bi/iam-sdk 1.2.0+');
   });
 });

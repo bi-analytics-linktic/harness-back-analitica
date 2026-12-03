@@ -18,7 +18,7 @@ const newRepo = () => {
   return dir;
 };
 
-/** Copia el paquete (bin + harness + package.json) para simular otra versión. */
+/** Copia bin, harness y package.json para simular otra versión del paquete sin publicarla. */
 function packageCopy(version, mutate = () => {}) {
   const dir = path.join(TMP, `pkg-${version}-${++counter}`);
   for (const rel of ['bin', 'harness', 'package.json']) {
@@ -171,7 +171,7 @@ function legacyProject() {
   return repo;
 }
 
-/** sha256 de cada archivo del repo, salvo los que gestiona el harness. */
+/** Excluye los archivos que gestiona el harness: solo detecta cambios en el código del proyecto. */
 function projectHashes(repo) {
   const managed = new Set(Object.keys(manifest(repo).files));
   const out = {};
@@ -250,7 +250,6 @@ describe('init.sh: advertencias por defecto', () => {
   });
 });
 
-/** Escribe archivos relativos al repo. */
 function writeFiles(repo, files) {
   for (const [rel, text] of Object.entries(files)) {
     fs.mkdirSync(path.dirname(path.join(repo, rel)), { recursive: true });
@@ -279,28 +278,43 @@ describe('init.sh: CORS y fronteras', () => {
     writeFiles(repo, { 'eslint.config.mjs': 'export default [];\n' });
     const { status, report } = initJson(repo, ['--quick']);
     assert.equal(status, 0);
-    for (const id of ['security.cors-env', 'security.cors', 'architecture.eslint-boundaries']) {
+    for (const id of ['security.cors', 'architecture.eslint-boundaries']) {
       assert.equal(issuesOf(report, id)[0]?.level, 'warning', id);
     }
   });
 
-  it('detecta CORS abierto en main.ts y comodines en CORS_ORIGINS', () => {
+  it('CORS: abierto y preguntando al usuario sin @bi/iam-sdk 1.2.0+, del IAM con ella, nunca reflejado', () => {
     const repo = legacyProject();
     run(repo, ['init']);
-    writeFiles(repo, {
-      'src/main.ts': 'app.enableCors();\n',
-      '.env.example': 'PORT=3000\nCORS_ORIGINS=*\n',
+    const corsIssues = (files) => {
+      writeFiles(repo, files);
+      return initJson(repo, ['--quick']).report.issues.filter((i) => i.id.startsWith('security.cors'));
+    };
+    const withSdk = (version) => JSON.stringify({
+      name: 'mi-backend',
+      dependencies: { '@bi/iam-sdk': `https://api-auth-monitoreo.igniva.co/api/external-apps/v1/sdk/bi-iam-sdk-${version}.tgz` },
     });
-    const { report } = initJson(repo, ['--quick']);
-    assert.equal(issuesOf(report, 'security.cors-open').length, 2);
-    assert.ok(!issueIds(report).includes('security.cors-env'));
+    const openMain = 'app.enableCors(buildCorsOptions(null, maxAge));\n';
+    const iamMain = 'app.enableCors(buildCorsOptions(app.get(IAM_ORIGINS).corsOrigin, maxAge));\n';
+    const iamModule = "IamModule.forRootAsync({ useFactory: () => ({ origins: { source: 'iam', fallback: [] } }) });\n";
 
-    writeFiles(repo, {
-      'src/main.ts': 'app.enableCors(buildCorsOptions(origins, maxAge));\n',
-      '.env.example': 'PORT=3000\nCORS_ORIGINS=https://app.example.com\n',
-    });
-    const ok = initJson(repo, ['--quick']).report;
-    assert.ok(!issueIds(ok).some((id) => id.startsWith('security.cors')), JSON.stringify(issueIds(ok)));
+    let found = corsIssues({ 'src/main.ts': openMain });
+    assert.deepEqual(found.map((i) => i.id), ['security.cors-sdk']);
+    assert.match(found[0].message, /no está instalado\. Pregúntale al usuario qué hacer/);
+
+    found = corsIssues({ 'package.json': withSdk('1.1.2') });
+    assert.deepEqual(found.map((i) => i.id), ['security.cors-sdk']);
+    assert.match(found[0].message, /1\.1\.2 es anterior a la 1\.2\.0/);
+
+    assert.deepEqual(corsIssues({ 'package.json': withSdk('1.2.0') }).map((i) => i.id), ['security.cors-iam']);
+    assert.deepEqual(corsIssues({ 'src/main.ts': iamMain, 'src/app.module.ts': iamModule }), []);
+
+    found = corsIssues({ 'src/main.ts': 'app.enableCors({ origin: true, credentials: true });\n' });
+    assert.deepEqual(found.map((i) => i.id), ['security.cors-open']);
+
+    found = corsIssues({ 'src/main.ts': iamMain, '.env.example': 'PORT=3000\nCORS_ORIGINS=https://app.example.com\n' });
+    assert.deepEqual(found.map((i) => i.id), ['security.cors-legacy']);
+    assert.match(found[0].message, /\.env\.example/);
   });
 
   it('detecta imports entre módulos y clientes, y de common a modules', () => {
@@ -395,34 +409,116 @@ describe('init.sh: configuración centralizada', () => {
       'src/main.ts': "const port = config.get('app.port', { infer: true });\n",
       'src/common/cache/cache.service.ts': 'export class CacheService {}\n',
       'src/config/configuration.ts': 'export default () => ({ port: process.env.PORT });\n',
+      '.env.example': 'NODE_ENV=development\n',
     });
     const ok = initJson(repo, ['--quick']).report;
     assert.ok(!issueIds(ok).some((id) => id.startsWith('env.')), JSON.stringify(issueIds(ok)));
   });
 });
 
+describe('init.sh: regla de comentarios', () => {
+  it('advierte TODO sin responsable, código comentado y banners, sin falsos positivos', () => {
+    const repo = legacyProject();
+    run(repo, ['init']);
+    writeFiles(repo, {
+      'src/common/cache/cache.service.ts': [
+        '// TODO arreglar el TTL',
+        '// FIXME: falla con Redis caído',
+        '// const ttl = 300;',
+        '// cache.set(key, value);',
+        '// ─── Helpers ───',
+        'export class CacheService {}',
+        '',
+      ].join('\n'),
+      'src/config/env.defaults.ts': [
+        '// @ts-check',
+        '// eslint-disable-next-line no-console -- startup banner',
+        '// TODO(jdoe): use the materialized view (PENDIENTES 2026-12-02)',
+        '// Precedence: env > .env.local > .env (first value wins);',
+        '/** Matches YYYY-MM-DD (ISO 8601 date, no time). */',
+        "export const url = 'http://localhost:3000';",
+        '',
+      ].join('\n'),
+    });
+    const { status, report } = initJson(repo, ['--quick']);
+    assert.equal(status, 0);
+    const todo = issuesOf(report, 'comments.todo');
+    assert.equal(todo.length, 1);
+    assert.equal(todo[0].level, 'warning');
+    assert.match(todo[0].message, /cache\.service\.ts:1 src\/common\/cache\/cache\.service\.ts:2$/);
+    assert.match(issuesOf(report, 'comments.commented-code')[0].message, /cache\.service\.ts:3 src\/common\/cache\/cache\.service\.ts:4$/);
+    assert.match(issuesOf(report, 'comments.banner')[0].message, /cache\.service\.ts:5$/);
+
+    writeFiles(repo, { 'src/common/cache/cache.service.ts': 'export class CacheService {}\n' });
+    const ok = initJson(repo, ['--quick']).report;
+    assert.ok(!issueIds(ok).some((id) => id.startsWith('comments.')), JSON.stringify(issueIds(ok)));
+  });
+});
+
 describe('init.sh: formato de logs', () => {
-  it('advierte sin LOG_FORMAT, con pino-pretty en dependencies o con pretty en producción', () => {
+  it('advierte pino-pretty en dependencies o pretty en producción, sin exigir LOG_FORMAT en .env.example', () => {
     const repo = legacyProject();
     run(repo, ['init']);
     let { status, report } = initJson(repo, ['--quick']);
     assert.equal(status, 0);
-    assert.equal(issuesOf(report, 'logging.format-env')[0]?.level, 'warning');
+    assert.ok(!issueIds(report).some((id) => id.startsWith('logging.')), JSON.stringify(issueIds(report)));
 
     writeFiles(repo, {
       'package.json': JSON.stringify({ name: 'mi-backend', dependencies: { 'pino-pretty': '^13.0.0' } }),
-      '.env.example': 'PORT=3000\nNODE_ENV=production\nLOG_FORMAT=pretty\n',
+      '.env.example': 'NODE_ENV=production\nLOG_FORMAT=pretty\n',
     });
     ({ report } = initJson(repo, ['--quick']));
     assert.equal(issuesOf(report, 'logging.pretty-production').length, 2);
-    assert.ok(!issueIds(report).includes('logging.format-env'));
 
     writeFiles(repo, {
       'package.json': JSON.stringify({ name: 'mi-backend', devDependencies: { 'pino-pretty': '^13.0.0' } }),
-      '.env.example': 'PORT=3000\nNODE_ENV=development\nLOG_FORMAT=pretty\n',
+      '.env.example': 'NODE_ENV=development\n',
     });
     ({ report } = initJson(repo, ['--quick']));
     assert.ok(!issueIds(report).some((id) => id.startsWith('logging.')), JSON.stringify(issueIds(report)));
+  });
+});
+
+describe('init.sh: clases de variables de entorno', () => {
+  const template = (rel) => fs.readFileSync(path.join(PKG_ROOT, 'harness/skills/nest-base/templates', rel), 'utf8');
+
+  it('acepta la plantilla de .env.example y env.defaults.ts sin hallazgos', () => {
+    const repo = legacyProject();
+    run(repo, ['init']);
+    writeFiles(repo, {
+      '.env.example': template('env.example'),
+      'src/config/env.defaults.ts': template('config/env.defaults.ts'),
+    });
+    const { report } = initJson(repo, ['--quick']);
+    const ids = issueIds(report);
+    assert.ok(!ids.some((id) => id.startsWith('env.') && id !== 'env.configuration-file' && id !== 'env.eslint'), JSON.stringify(ids));
+    assert.ok(!ids.includes('structure.env-example'), JSON.stringify(ids));
+  });
+
+  it('advierte variables de ENV_DEFAULTS en .env, secretos reales y listas mal armadas; falla con --strict', () => {
+    const repo = legacyProject();
+    run(repo, ['init']);
+    writeFiles(repo, {
+      '.env.example': 'NODE_ENV=development\nPORT=3000\n# LOG_LEVEL=info\nDB_MAIN_POOL_MAX=5\nDB_MAIN_PASSWORD=Sup3rS3cret\nIAM_CLIENT_SECRET=change-me\nREDIS_URL=redis://:realpass@cache:6379\n',
+      'src/config/env.defaults.ts': "export const ENV_DEFAULTS = Object.freeze({\n  NODE_ENV: 'development',\n  DATABASES: 'MAIN',\n  'DB_*_PORT': '5432',\n});\nexport const REQUIRED_IN_PRODUCTION: readonly string[] = Object.freeze(['NODE_ENV', 'PORT', 'CORS_ORIGINS']);\n",
+    });
+    fs.writeFileSync(path.join(repo, '.env'), 'LOG_FORMAT=pretty\nDB_MAIN_PASSWORD=x\n');
+    const { status, report } = initJson(repo, ['--quick']);
+    assert.equal(status, 0);
+    const only = issuesOf(report, 'env.defaults-only').map((i) => i.message);
+    assert.equal(only.length, 2);
+    assert.match(only[0], /^\.env\.example .*: PORT, DB_MAIN_POOL_MAX$/);
+    assert.match(only[1], /^\.env .*: LOG_FORMAT$/);
+    const secrets = issuesOf(report, 'env.example-secrets')[0].message;
+    assert.match(secrets, /DB_MAIN_PASSWORD, REDIS_URL/);
+    assert.doesNotMatch(secrets, /Sup3rS3cret|realpass|IAM_CLIENT_SECRET/);
+    const content = issuesOf(report, 'env.defaults-content').map((i) => i.message);
+    assert.match(content[0], /sin comodines.*: DB_\*_PORT$/);
+    assert.match(content[1], /NODE_ENV$/);
+    assert.match(issuesOf(report, 'env.required-in-production')[0].message, /sobran NODE_ENV, PORT, CORS_ORIGINS$/);
+    assert.match(issuesOf(report, 'structure.env-example').map((i) => i.message).join('\n'), /no define DB_MAIN_SSL/);
+
+    assert.equal(initJson(repo, ['--quick', '--strict']).status, 1);
   });
 });
 
@@ -441,6 +537,77 @@ describe('init.sh: documentación del proyecto', () => {
     fs.cpSync(templates, path.join(repo, 'docs'), { recursive: true });
     ({ report } = initJson(repo, ['--quick']));
     assert.ok(!issueIds(report).includes('docs.files'));
+  });
+});
+
+describe('init.sh: proyecto generado con Nest 12', () => {
+  it('advierte telemetría (observe, mau) y la falta de ESLint, sin bloquear', () => {
+    const repo = legacyProject();
+    run(repo, ['init']);
+    writeFiles(repo, {
+      'package.json': JSON.stringify({
+        name: 'mi-backend',
+        type: 'module',
+        dependencies: { '@nestjs/observe': '^0.3.0' },
+        devDependencies: { '@nestjs/mau': '^0.2.6', oxlint: '^1.58.0' },
+      }),
+    });
+    const { status, report } = initJson(repo, ['--quick']);
+    assert.equal(status, 0);
+    const telemetry = issuesOf(report, 'security.telemetry');
+    assert.equal(telemetry.length, 1);
+    assert.equal(telemetry[0].level, 'warning');
+    assert.match(telemetry[0].message, /@nestjs\/observe, @nestjs\/mau/);
+    assert.match(issuesOf(report, 'architecture.eslint-boundaries')[0]?.message ?? '', /Falta eslint\.config\.mjs/);
+  });
+
+  it('no advierte telemetría cuando se quitó', () => {
+    const repo = legacyProject();
+    run(repo, ['init']);
+    const { report } = initJson(repo, ['--quick']);
+    assert.ok(!issueIds(report).includes('security.telemetry'));
+  });
+});
+
+describe('init.sh: estándar de Postman', () => {
+  const TEMPLATE = path.join(PKG_ROOT, 'harness/skills/nest-base/templates/postman/collection.postman_collection.json');
+  const collection = () => JSON.parse(fs.readFileSync(TEMPLATE, 'utf8').replaceAll('<nombre-proyecto>', 'mi-backend'));
+  const postmanIds = (report) => issueIds(report).filter((id) => id.startsWith('postman.'));
+
+  it('la plantilla aplicada no deja advertencias de Postman', () => {
+    const repo = legacyProject();
+    run(repo, ['init']);
+    writeFiles(repo, {
+      'package.json': JSON.stringify({ name: 'mi-backend', version: '1.0.0' }),
+      'postman/mi-backend.postman_collection.json': JSON.stringify(collection(), null, 2),
+    });
+    assert.deepEqual(postmanIds(initJson(repo, ['--quick']).report), []);
+  });
+
+  it('sin colección advierte, sin bloquear', () => {
+    const repo = legacyProject();
+    run(repo, ['init']);
+    const { status, report } = initJson(repo, ['--quick']);
+    assert.equal(status, 0);
+    assert.match(issuesOf(report, 'postman.collection')[0]?.message ?? '', /Falta postman\/mi-backend\.postman_collection\.json/);
+  });
+
+  it('detecta el nombre antiguo y credenciales, sin mostrar sus valores', () => {
+    const repo = legacyProject();
+    run(repo, ['init']);
+    const col = collection();
+    col.variable.find((v) => v.key === 'iamPassword').value = 'no-va-aqui';
+    col.item[0].request.header = [{ key: 'Authorization', value: 'Bearer abcdefghijklmnop' }];
+    writeFiles(repo, {
+      'package.json': JSON.stringify({ name: 'mi-backend', version: '1.0.0' }),
+      'postman/arness-back.postman_collection.json': JSON.stringify(col),
+    });
+    const { status, report } = initJson(repo, ['--quick']);
+    assert.equal(status, 0);
+    assert.match(issuesOf(report, 'postman.collection')[0]?.message ?? '', /renómbrala a postman\/mi-backend/);
+    const secrets = issuesOf(report, 'postman.secrets')[0]?.message ?? '';
+    assert.match(secrets, /iamPassword, Bearer escrito a mano/);
+    assert.doesNotMatch(secrets, /no-va-aqui|abcdefghijklmnop/);
   });
 });
 
@@ -477,7 +644,7 @@ describe('init.sh: cabeceras de seguridad', () => {
 });
 
 describe('init.sh: última LTS de Node', () => {
-  /** init.sh --quick --json con la LTS fijada por NODE_LTS_VERSION (sin red). */
+  /** NODE_LTS_VERSION fija la LTS para que la prueba no dependa de la red. */
   const ltsReport = (repo, lts) => {
     const res = spawnSync('bash', ['harness/init.sh', '--quick', '--json'], {
       cwd: repo,
@@ -581,6 +748,24 @@ const doctorJson = (repo, args = [], pkg = PKG_ROOT) => {
   return { status: res.status, report: JSON.parse(res.stdout) };
 };
 
+describe('agente de seguridad', () => {
+  const agent = fs.readFileSync(path.join(PKG_ROOT, 'harness/agents/seguridad.md'), 'utf8');
+  const frontmatter = agent.split('---')[1];
+
+  it('es de solo lectura: sin Write, Edit ni Agent entre sus herramientas', () => {
+    const tools = frontmatter.match(/^tools:(.*)$/m)[1].split(',').map((t) => t.trim());
+    assert.deepEqual(tools.filter((t) => ['Write', 'Edit', 'NotebookEdit', 'Agent'].includes(t)), []);
+  });
+
+  it('solo se lanza con el sí del usuario, y AGENTS.md y el líder lo preguntan al cerrar', () => {
+    assert.match(frontmatter, /Lo lanza únicamente el usuario/);
+    const agentsMd = fs.readFileSync(path.join(PKG_ROOT, 'harness/AGENTS.md'), 'utf8');
+    assert.match(agentsMd, /5\. \*\*Pregunta por el escaneo de seguridad:\*\*/);
+    const lider = fs.readFileSync(path.join(PKG_ROOT, 'harness/agents/lider.md'), 'utf8');
+    assert.match(lider, /¿Quieres que lance el escaneo de seguridad/);
+  });
+});
+
 describe('catálogo de novedades', () => {
   const catalog = JSON.parse(fs.readFileSync(path.join(PKG_ROOT, CATALOG), 'utf8'));
   const initShSource = fs.readFileSync(path.join(PKG_ROOT, 'harness/init.sh'), 'utf8');
@@ -602,7 +787,12 @@ describe('catálogo de novedades', () => {
 
   it('los checks existen en init.sh y cada ADR existe en docs/adr/', () => {
     for (const n of catalog.novedades) {
-      for (const id of n.checks) assert.ok(new RegExp(`(issue|need_file|need_dir) ${id.replace('.', '\\.')} `).test(initShSource), `${n.id}: ${id} no está en init.sh`);
+      // Los checks se emiten con issue/need_file/need_dir, o con out("<id>", ...) desde los scripts de Node de init.sh.
+      const emitted = (id) => {
+        const esc = id.replace('.', '\\.');
+        return new RegExp(`(issue|need_file|need_dir) ${esc} |out\\("${esc}", `).test(initShSource);
+      };
+      for (const id of n.checks) assert.ok(emitted(id), `${n.id}: ${id} no está en init.sh`);
       if (n.adr) assert.ok(fs.readdirSync(path.join(PKG_ROOT, 'docs/adr')).some((f) => f.startsWith(`${n.adr}-`)), `${n.id}: ADR ${n.adr}`);
     }
   });
@@ -616,10 +806,10 @@ describe('arness doctor: novedades', () => {
     const res = run(repo, ['doctor']);
     assert.equal(res.status, 0, res.stderr);
     assert.match(res.stdout, /◆ Novedades por adoptar: \d+/);
-    assert.match(res.stdout, /Seguridad\n {4}● CORS con allowlist por entorno \[cors-allowlist\] · desde \d+\.\d+\.\d+ · ADR 0006/);
+    assert.match(res.stdout, /Seguridad\n {4}● CORS con los orígenes del IAM \(@bi\/iam-sdk 1\.2\.0\+\) \[iam-cors\] · desde \d+\.\d+\.\d+ · ADR 0028/);
     assert.match(res.stdout, /Pasos:\n {8}1\. /);
     assert.match(res.stdout, /Requiere aprobación: pino-pretty/);
-    assert.doesNotMatch(res.stdout, /\[security\.cors-env\]/, 'los avisos de una novedad no se repiten en Advertencias');
+    assert.doesNotMatch(res.stdout, /\[security\.cors\]/, 'los avisos de una novedad no se repiten en Advertencias');
     assert.deepEqual(projectHashes(repo), before);
   });
 
@@ -629,7 +819,7 @@ describe('arness doctor: novedades', () => {
     let { status, report } = doctorJson(repo);
     assert.equal(status, 0);
     const pending = report.novelties.pending.map((n) => n.id);
-    assert.ok(pending.includes('project-docs') && pending.includes('cors-allowlist'), JSON.stringify(pending));
+    assert.ok(pending.includes('project-docs') && pending.includes('iam-cors'), JSON.stringify(pending));
     const boundaries = report.novelties.pending.find((n) => n.id === 'eslint-boundaries');
     assert.equal(boundaries.type, 'recomendada');
     assert.ok(boundaries.findings.includes('No existe eslint.boundaries.mjs'), JSON.stringify(boundaries.findings));
@@ -638,12 +828,12 @@ describe('arness doctor: novedades', () => {
     assert.ok(!report.issues.some((i) => i.id === 'docs.files'), 'los avisos de una novedad van con ella');
 
     fs.cpSync(path.join(PKG_ROOT, 'harness/skills/nest-base/templates/docs'), path.join(repo, 'docs'), { recursive: true });
-    writeFiles(repo, { 'harness/arness.config.json': JSON.stringify({ declined: { 'log-format': 'Usamos JSON también en local', 'cors-allowlist': '' } }) });
+    writeFiles(repo, { 'harness/arness.config.json': JSON.stringify({ declined: { 'log-format': 'Usamos JSON también en local', 'iam-cors': '' } }) });
     ({ report } = doctorJson(repo));
     assert.ok(report.novelties.adopted.includes('project-docs'));
     assert.deepEqual(report.novelties.declined, [{ id: 'log-format', reason: 'Usamos JSON también en local' }]);
-    assert.ok(report.novelties.pending.some((n) => n.id === 'cors-allowlist'), 'declinar sin motivo no cuenta');
-    assert.deepEqual(report.configErrors, ['declined.cors-allowlist sin motivo']);
+    assert.ok(report.novelties.pending.some((n) => n.id === 'iam-cors'), 'declinar sin motivo no cuenta');
+    assert.deepEqual(report.configErrors, ['declined.iam-cors sin motivo']);
 
     ({ report } = doctorJson(repo, ['--since', '99.0.0']));
     assert.deepEqual(report.novelties, { pending: [], adopted: [], declined: [] });
@@ -669,7 +859,7 @@ describe('arness doctor: novedades', () => {
 
     const dry = run(repo, ['sync', '--dry-run'], v2);
     assert.match(dry.stdout, /Novedades desde 0\.1\.0/);
-    assert.match(dry.stdout, /\[seguridad\] CORS con allowlist por entorno \(cors-allowlist/);
+    assert.match(dry.stdout, /\[recomendada\] Fronteras de arquitectura verificadas por ESLint \(eslint-boundaries/);
     const before = projectHashes(repo);
     assert.equal(run(repo, ['sync'], v2).status, 0);
     assert.deepEqual(projectHashes(repo), before, 'sync solo escribe la base');

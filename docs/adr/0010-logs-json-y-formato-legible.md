@@ -1,6 +1,6 @@
 # 0010. Logs: JSON en producción y formato legible en desarrollo
 
-- **Estado:** Aceptada
+- **Estado:** Aceptada (`logging.format-env` retirado por 0026: `LOG_FORMAT` vive en `ENV_DEFAULTS`, no en `.env.example`)
 - **Fecha:** 2026-10-23
 - **Decidido por:** Equipo backend de Analítica (opción A de HRN-20, aprobada)
 - **Alcance:** plantilla `templates/logging/` de `nest-base`, `configuration.ts`, `init.sh`, AGENTS.md §2 y §10, `contrato-http.md`, `configuracion.md`

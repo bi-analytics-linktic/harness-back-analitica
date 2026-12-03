@@ -3,20 +3,21 @@
   "description": "Novedades adoptables por versión del harness. Las lee `arness doctor` (qué falta adoptar) y `arness sync` (qué trae la versión). Tipos: seguridad | recomendada | opcional. Una novedad está adoptada cuando existen sus `paths` y init.sh no reporta ninguno de sus `checks`.",
   "novedades": [
     {
-      "id": "cors-allowlist",
-      "since": "0.2.0",
+      "id": "iam-cors",
+      "since": "1.1.0",
       "type": "seguridad",
-      "title": "CORS con allowlist por entorno",
-      "why": "Sin allowlist, cualquier sitio web puede llamar la API desde el navegador de un usuario autenticado.",
-      "checks": ["security.cors-env", "security.cors", "security.cors-open"],
+      "title": "CORS con los orígenes del IAM (@bi/iam-sdk 1.2.0+)",
+      "why": "Los orígenes del front se administran en el proyecto del IAM y el SDK los aplica al CORS y a la verificación de Origin: cambiar un dominio ya no requiere desplegar. Sin la 1.2.0, el CORS queda abierto sin credenciales hasta que el usuario decida qué hacer.",
+      "checks": ["security.cors", "security.cors-open", "security.cors-sdk", "security.cors-iam", "security.cors-legacy"],
       "paths": [],
-      "approval": null,
+      "approval": "@bi/iam-sdk 1.2.0 o superior (instalarlo o actualizarlo requiere aprobación, AGENTS.md §13.4).",
       "steps": [
-        "Copia harness/skills/nest-base/templates/cors/ (cors.ts y su spec) a src/config/ y valida CORS_ORIGINS al arrancar.",
-        "En src/main.ts usa app.enableCors(buildCorsOptions(...)) con los valores validados.",
-        "Agrega CORS_ORIGINS y CORS_MAX_AGE_SECONDS a .env.example y .env.local, y define los orígenes de cada entorno antes de desplegar."
+        "Si @bi/iam-sdk no está instalado o es anterior a la 1.2.0, pregúntale al usuario qué hacer: instalar la 1.2.0 o superior (harness/playbooks/add-auth-sdk.md) o dejar el CORS abierto sin credenciales y registrarlo en docs/PENDIENTES.md.",
+        "Copia harness/skills/nest-base/templates/cors/ (cors.ts y su spec) a src/config/ y templates/e2e/cors.e2e-spec.ts a test/.",
+        "Con la 1.2.0 o superior: en IamModule.forRootAsync agrega origins: { source: 'iam', fallback: [], onError } y routes.allowedOrigins: 'iam'; en src/main.ts usa app.enableCors(buildCorsOptions(app.get(IAM_ORIGINS).corsOrigin, maxAgeSeconds)). Sin ella: app.enableCors(buildCorsOptions(null, maxAgeSeconds)) y un warning con OPEN_CORS_WARNING al arrancar.",
+        "Retira CORS_ORIGINS y CORS_LOCAL_ORIGINS de src/config/, .env.example y .env.local, y avisa al humano para quitar CORS_ORIGINS de cada entorno. Los orígenes del front (producción, QA y local) se registran en el proyecto del IAM de cada entorno."
       ],
-      "adr": "0006",
+      "adr": "0028",
       "reference": "harness/reference/contrato-http.md (CORS)"
     },
     {
@@ -59,13 +60,13 @@
       "type": "opcional",
       "title": "Logs legibles en desarrollo (LOG_FORMAT=pretty)",
       "why": "Una línea legible por petición en la terminal local; producción sigue en JSON.",
-      "checks": ["logging.format-env"],
-      "paths": [],
+      "checks": [],
+      "paths": ["src/common/logging/logger-options.ts"],
       "approval": "pino-pretty, solo como devDependency (aprobada en AGENTS.md §2).",
       "steps": [
         "pnpm add -D pino-pretty",
         "Copia harness/skills/nest-base/templates/logging/ a src/common/logging/ y usa buildLoggerParams en LoggerModule.forRootAsync.",
-        "Agrega LOG_FORMAT=json a .env.example y LOG_FORMAT=pretty a .env.local."
+        "LOG_FORMAT vive en ENV_DEFAULTS (json) y no va en .env ni en .env.example; en local, pon LOG_FORMAT=pretty en .env.local."
       ],
       "adr": "0010",
       "reference": "harness/reference/contrato-http.md (Logging)"
@@ -102,6 +103,125 @@
       ],
       "adr": "0017",
       "reference": "harness/reference/contrato-http.md (Cabeceras de seguridad)"
+    },
+    {
+      "id": "env-defaults",
+      "since": "1.1.0",
+      "type": "opcional",
+      "title": "Defaults centralizados en src/config/env.defaults.ts",
+      "why": "La app arranca en local sin configurar nada extra, los defaults viven en un solo lugar sin secretos y el log de arranque muestra qué variables vienen del despliegue.",
+      "checks": [],
+      "paths": ["src/config/env.defaults.ts"],
+      "approval": null,
+      "steps": [
+        "Copia harness/skills/nest-base/templates/config/env.defaults.ts a src/config/ y pasa a ENV_DEFAULTS los defaults no secretos de configuration.ts (como strings, apuntando a local o DEV).",
+        "En configuration.ts adopta resolveEnv, reportEnvSources, validateEnv y los helpers de la plantilla; lee sin fallback las variables que quedaron en ENV_DEFAULTS. Ajusta configuration.spec.ts con los casos de la plantilla, incluido el de que no haya secretos en los defaults.",
+        "Registra ConfigModule.forRoot({ validate: validateEnv, cache: true, ... }). El esquema de class-validator para las variables puede retirarse o conservarse.",
+        "CORS: los orígenes vienen del IAM; sigue la novedad iam-cors (ADR 0028)."
+      ],
+      "adr": "0021",
+      "reference": "harness/reference/configuracion.md (Cómo se resuelve cada variable)"
+    },
+    {
+      "id": "no-telemetry",
+      "since": "1.1.0",
+      "type": "seguridad",
+      "title": "Sin telemetría de Nest (@nestjs/observe y @nestjs/mau)",
+      "why": "nest new (Nest 12) instala @nestjs/observe, que envía trazas, logs y errores a observe.nestjs.com, y @nestjs/mau. Son datos de un backend de clientes saliendo hacia un servicio externo sin una decisión registrada.",
+      "checks": ["security.telemetry"],
+      "paths": [],
+      "approval": null,
+      "steps": [
+        "pnpm remove @nestjs/observe @nestjs/mau",
+        "En src/app.module.ts y src/main.ts quita createObserveModule, ObserveModule.forRoot(...) y la opción instrument de NestFactory.create; quita las variables OBSERVE_* y el script deploy (nest deploy) de package.json."
+      ],
+      "adr": "0023",
+      "reference": "harness/AGENTS.md §2"
+    },
+    {
+      "id": "nest12-esm-vitest",
+      "since": "1.1.0",
+      "type": "opcional",
+      "title": "NestJS 12: ESM, Vitest y ESLint (sin oxlint)",
+      "why": "La base nueva sigue lo que genera Nest 12 (ESM y Vitest) y conserva ESLint, que es donde viven las reglas del harness. Un proyecto en Nest 11 con CommonJS y Jest sigue funcionando; migrar es opcional.",
+      "checks": [],
+      "paths": ["vitest.config.ts"],
+      "approval": "Migrar a Nest 12 actualiza dependencias: requiere aprobación humana (AGENTS.md §13.4).",
+      "steps": [
+        "Actualiza @nestjs/* a la última estable y agrega \"type\": \"module\" a package.json, con module y moduleResolution en nodenext en tsconfig.json.",
+        "Agrega la extensión .js a los imports relativos y reemplaza require, __dirname y __filename por import.meta (o createRequire). Vuelve a copiar las plantillas de harness/skills/nest-base/templates/ (ya son ESM).",
+        "Cambia Jest por Vitest: pnpm remove jest ts-jest @types/jest; pnpm add -D vitest @vitest/coverage-v8 vite; copia vitest.config.ts y vitest.config.e2e.ts desde la plantilla; reemplaza jest.fn y jest.spyOn por vi.fn y vi.spyOn; en tsconfig.json usa types [\"vitest/globals\", \"node\"].",
+        "Ajusta eslint.config.mjs desde la plantilla (sourceType module y globals de Vitest). Si nest new instaló oxlint, quítalo: las reglas del harness son de ESLint."
+      ],
+      "adr": "0023",
+      "reference": "harness/skills/nest-base/SKILL.md §2 a §4"
+    },
+    {
+      "id": "postman-standard",
+      "since": "1.1.0",
+      "type": "recomendada",
+      "title": "Colección de Postman con el nombre del proyecto",
+      "why": "Cada backend se distingue al importarlo, con la misma estructura de carpetas y sin credenciales en el repo.",
+      "checks": ["postman.collection", "postman.secrets"],
+      "paths": [],
+      "approval": null,
+      "steps": [
+        "Renombra postman/arness-back.postman_collection.json a postman/<nombre-proyecto>.postman_collection.json (name de package.json) y ajusta info.name.",
+        "Deja las variables baseUrl, iamEmail e iamPassword en la colección, con las credenciales vacías, y ordena las carpetas: Health, Auth y cliente › módulo."
+      ],
+      "adr": "0024",
+      "reference": "harness/reference/postman.md"
+    },
+    {
+      "id": "comment-rules",
+      "since": "1.1.0",
+      "type": "recomendada",
+      "title": "Comentarios solo de las seis excepciones de Clean Code",
+      "why": "El código se explica con nombres; un comentario solo se mantiene si informa, da la intención, clarifica una librería externa, advierte consecuencias, es un TODO con responsable o amplifica algo crítico. El resto envejece y engaña.",
+      "checks": ["comments.todo", "comments.commented-code", "comments.banner"],
+      "paths": [],
+      "approval": null,
+      "steps": [
+        "Lee harness/reference/comentarios.md: desde esta versión la regla es obligatoria (AGENTS.md §13.12).",
+        "Corrige los hallazgos comments.* de init.sh: TODO como TODO(<responsable>): <motivo> con entrada en docs/PENDIENTES.md (sin FIXME, XXX ni HACK), borra el código comentado y los banners.",
+        "En cada archivo que toques, deja solo comentarios de las seis excepciones y borra los redundantes, los desactualizados y los TSDoc que repiten la firma."
+      ],
+      "adr": "0025",
+      "reference": "harness/reference/comentarios.md"
+    },
+    {
+      "id": "env-classes",
+      "since": "1.1.0",
+      "type": "recomendada",
+      "title": ".env solo con secretos, valores por entorno y toggles",
+      "why": "Cada despliegue configura solo lo que cambia entre entornos; el resto vive versionado en ENV_DEFAULTS y no se desalinea entre ambientes. Los secretos del .env.example son placeholders, nunca valores reales.",
+      "checks": ["env.defaults-only", "env.example-secrets", "env.defaults-content", "env.required-in-production"],
+      "paths": [],
+      "approval": null,
+      "steps": [
+        "Actualiza src/config/env.defaults.ts y configuration.ts desde la plantilla: DATABASES y DB_<NOMBRE>_PORT, DB_<NOMBRE>_POOL_MAX y DB_<NOMBRE>_STATEMENT_TIMEOUT_MS pasan a ENV_DEFAULTS con el nombre de cada base (DB_MAIN_PORT), nunca con claves *; NODE_ENV y DB_<NOMBRE>_SSL dejan de tener default; REQUIRED_IN_PRODUCTION queda con NODE_ENV, DB_<NOMBRE>_HOST, DB_<NOMBRE>_NAME, DB_<NOMBRE>_USER, y DB_<NOMBRE>_PASSWORD. Si el proyecto usa varias bases, pon DATABASES: 'MAIN,REPORTS' en ENV_DEFAULTS y declara las claves de cada una (DB_REPORTS_PORT, DB_REPORTS_HOST en REQUIRED_IN_PRODUCTION...).",
+        "Rehaz .env.example desde harness/skills/nest-base/templates/env.example: activas solo las tres clases, los secretos con change-me y el resto comentado como opcional.",
+        "Avisa al humano para quitar de cada .env desplegado PORT, LOG_LEVEL, LOG_FORMAT, DATABASES, DB_<NOMBRE>_PORT, DB_<NOMBRE>_POOL_MAX, DB_<NOMBRE>_STATEMENT_TIMEOUT_MS, CACHE_DEFAULT_TTL_SECONDS, CACHE_KEY_PREFIX, CACHE_OP_TIMEOUT_MS y CORS_MAX_AGE_SECONDS, y para definir NODE_ENV y DB_<NOMBRE>_SSL en cada entorno (ya no tienen default). Antes compara: si un entorno usaba un valor distinto del default, cámbialo en ENV_DEFAULTS o en el entorno del despliegue."
+      ],
+      "adr": "0026",
+      "reference": "harness/reference/configuracion.md (Qué va en .env)"
+    },
+    {
+      "id": "security-agent",
+      "since": "1.1.0",
+      "type": "recomendada",
+      "title": "Agente de seguridad que lanza el usuario",
+      "why": "Un escaneo de vulnerabilidades con criterio (secretos, inyección SQL, autorización, caché entre usuarios, dependencias, contenedor y pipeline) que init.sh y el revisor no cubren, sin modificar nada.",
+      "checks": ["harness.agents"],
+      "paths": ["harness/agents/seguridad.md"],
+      "approval": null,
+      "steps": [
+        "El agente llega con arness sync en harness/agents/seguridad.md; no hay nada que instalar.",
+        "Al cerrar cada tarea, el agente principal pregunta si lanzar el agente seguridad (AGENTS.md §15.5); solo se lanza con el sí del usuario, o cuando el usuario lo pide (claude --agent seguridad).",
+        "Decide con el equipo dónde van los hallazgos: docs/PENDIENTES.md o tareas de corrección."
+      ],
+      "adr": "0027",
+      "reference": "harness/agents/seguridad.md"
     }
   ]
 }

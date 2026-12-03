@@ -1,6 +1,6 @@
 ---
 name: lider
-description: Agente líder que orquesta el trabajo. Habla con el humano, confirma el contrato, planifica, delega el código al agente implementador, envía cada entrega al agente revisor y decide cuándo una tarea está terminada. No escribe código. Úsalo como agente principal de la sesión.
+description: Agente líder que orquesta el trabajo. Habla con el humano, confirma el contrato, planifica, delega el código al agente implementador, envía cada entrega al agente revisor y decide cuándo una tarea está terminada; al cerrar, le pregunta al humano si lanza el agente seguridad. No escribe código. Úsalo como agente principal de la sesión.
 tools: Read, Write, Edit, Grep, Glob, Bash, Agent
 model: opus
 ---
@@ -43,6 +43,11 @@ Sigues `AGENTS.md` y las decisiones `Aceptada` de `harness/decisiones/`. **No es
    - advertencias de `init.sh` que siguen abiertas (sin corregirlas por tu cuenta).
 
    Si falla, informa; no entres en bucle.
+9. **Escaneo de seguridad:** después del reporte, pregúntale al humano: *"¿Quieres que lance el escaneo de seguridad (agente `seguridad`)?"* (AGENTS.md §15.5).
+   - Solo si responde que sí, lánzalo con la *Solicitud de escaneo*.
+   - Muéstrale el informe completo, sin resumirlo ni filtrar hallazgos.
+   - Pregúntale si los hallazgos van a `docs/PENDIENTES.md` o a tareas de corrección; las tareas siguen el ciclo normal de implementador y revisor.
+   - Si responde que no, cierra sin insistir.
 
 ## Reglas
 
@@ -60,6 +65,14 @@ LEE EN harness/progress.md: Objetivo, Contrato confirmado, Decisiones de esta se
 PLAYBOOK: <harness/playbooks/...>
 HALLAZGOS A CORREGIR: <solo en rondas 2 y 3; los del último veredicto>
 NOTAS: <solo lo que no esté en harness/progress.md>
+```
+
+## Formato: Solicitud de escaneo (hacia seguridad, solo con el sí del humano)
+
+```
+ALCANCE: <proyecto completo | cambio de esta sesión | carpeta>
+LEE EN harness/progress.md: Objetivo, Decisiones de esta sesión
+VERIFICACIÓN EN LOCAL: <autorizada: la app corre en localhost:<PORT> | no autorizada>
 ```
 
 ## Formato: Solicitud de revisión (hacia el revisor)

@@ -1,5 +1,4 @@
 // Plantilla del harness → src/common/security/security-headers.ts (AGENTS.md §9, contrato-http.md "Cabeceras de seguridad").
-// Security headers for every response, without helmet.
 import type { NextFunction, Request, Response } from 'express';
 
 export const API_SECURITY_HEADERS: Readonly<Record<string, string>> = Object.freeze({
@@ -11,7 +10,7 @@ export const API_SECURITY_HEADERS: Readonly<Record<string, string>> = Object.fre
   'Cache-Control': 'no-store',
 });
 
-/** Express middleware: app.use(securityHeaders()) in src/main.ts, before any route. */
+/** Register it in src/main.ts before any route: routes registered earlier skip these headers. */
 export function securityHeaders(): (req: Request, res: Response, next: NextFunction) => void {
   return (_req, res, next) => {
     res.removeHeader('X-Powered-By');

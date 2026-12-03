@@ -1,8 +1,7 @@
 // Plantilla del harness → src/common/logging/logger-options.ts (AGENTS.md §10, harness/reference/contrato-http.md "Logging").
-// JSON in production; one readable line per event in local development (LOG_FORMAT=pretty).
-// Both formats carry the same fields and the same redaction.
 import { randomUUID } from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
+import { createRequire } from 'node:module';
 import type { Params } from 'nestjs-pino';
 
 export const LOG_FORMATS = ['json', 'pretty'] as const;
@@ -13,7 +12,7 @@ export interface LoggingConfig {
   format: LogFormat;
 }
 
-/** Never logged in any format: credentials, cookies and passwords. */
+/** Applies to both formats: pretty output is redacted exactly like JSON. */
 export const REDACT_PATHS = [
   'req.headers.authorization',
   'req.headers.cookie',
@@ -21,7 +20,7 @@ export const REDACT_PATHS = [
   '*.password',
 ];
 
-/** Incoming X-Request-Id is reused only if it is short and safe; otherwise a UUID is generated. */
+/** 1–128 chars of letters, digits, dot, underscore or dash: anything else could inject into logs. */
 const REQUEST_ID = /^[A-Za-z0-9._-]{1,128}$/;
 
 export const PRETTY_OPTIONS = {
@@ -32,7 +31,6 @@ export const PRETTY_OPTIONS = {
   messageFormat: '[{requestId}] {msg}',
 };
 
-/** Parses LOG_FORMAT (default json). pretty is rejected with NODE_ENV=production. */
 export function parseLogFormat(raw: string | undefined, nodeEnv: string): LogFormat {
   const value = (raw ?? '').trim().toLowerCase() || 'json';
   if (!(LOG_FORMATS as readonly string[]).includes(value)) {
@@ -47,7 +45,8 @@ export function parseLogFormat(raw: string | undefined, nodeEnv: string): LogFor
 /** pino-pretty is a devDependency: images built for production do not include it. */
 export function isPrettyInstalled(): boolean {
   try {
-    require.resolve('pino-pretty');
+    // ESM has no global require: createRequire resolves the package from this file's location.
+    createRequire(import.meta.url).resolve('pino-pretty');
     return true;
   } catch {
     return false;
@@ -62,14 +61,18 @@ export function requestId(req: IncomingMessage, res: ServerResponse): string {
   return id;
 }
 
-/** Options for LoggerModule.forRootAsync({ useFactory }). Falls back to JSON if pino-pretty is missing. */
-export function buildLoggerParams(config: LoggingConfig, prettyInstalled = isPrettyInstalled()): Params {
+/** Falls back to JSON when pino-pretty is not installed, as in production images. */
+export function buildLoggerParams(
+  config: LoggingConfig,
+  prettyInstalled = isPrettyInstalled(),
+): Params {
   const pretty = config.format === 'pretty' && prettyInstalled;
   return {
     pinoHttp: {
       level: config.level,
       genReqId: requestId,
-      customProps: (req) => ({ requestId: String(req.id) }),
+      // genReqId is requestId(), which always returns a string.
+      customProps: (req) => ({ requestId: req.id as string }),
       customSuccessMessage: (req, res, responseTime) =>
         `${req.method} ${req.url} ${res.statusCode} ${Math.round(responseTime)}ms`,
       customErrorMessage: (req, res) => `${req.method} ${req.url} ${res.statusCode} failed`,

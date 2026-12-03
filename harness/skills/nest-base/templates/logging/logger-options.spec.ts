@@ -1,8 +1,18 @@
 // Plantilla del harness → src/common/logging/logger-options.spec.ts
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { buildLoggerParams, parseLogFormat, REDACT_PATHS, requestId } from './logger-options';
+import {
+  buildLoggerParams,
+  isPrettyInstalled,
+  parseLogFormat,
+  REDACT_PATHS,
+  requestId,
+} from './logger-options.js';
 
-type PinoHttpOptions = Exclude<NonNullable<ReturnType<typeof buildLoggerParams>['pinoHttp']>, unknown[]>;
+// pinoHttp is Options | DestinationStream | [Options, DestinationStream]; the template uses Options.
+type PinoHttpOptions = Exclude<
+  NonNullable<ReturnType<typeof buildLoggerParams>['pinoHttp']>,
+  unknown[] | { write: unknown }
+>;
 const options = (params: ReturnType<typeof buildLoggerParams>): PinoHttpOptions =>
   params.pinoHttp as PinoHttpOptions;
 
@@ -30,14 +40,20 @@ describe('buildLoggerParams', () => {
     );
   });
 
+  it('detects pino-pretty from an ES module (devDependency)', () => {
+    expect(isPrettyInstalled()).toBe(true);
+  });
+
   it('falls back to json when pino-pretty is not installed', () => {
-    expect(options(buildLoggerParams({ level: 'info', format: 'pretty' }, false)).transport).toBeUndefined();
+    expect(
+      options(buildLoggerParams({ level: 'info', format: 'pretty' }, false)).transport,
+    ).toBeUndefined();
   });
 });
 
 describe('requestId', () => {
   const call = (header?: string): { id: string; sent: string } => {
-    const res = { setHeader: jest.fn() };
+    const res = { setHeader: vi.fn() };
     const id = requestId(
       { headers: header === undefined ? {} : { 'x-request-id': header } } as IncomingMessage,
       res as unknown as ServerResponse,
@@ -49,9 +65,12 @@ describe('requestId', () => {
     expect(call('abc-123')).toEqual({ id: 'abc-123', sent: 'abc-123' });
   });
 
-  it.each([undefined, '', 'bad id <script>', 'x'.repeat(129)])('generates a UUID for %p', (header) => {
-    const { id, sent } = call(header);
-    expect(id).toMatch(/^[0-9a-f-]{36}$/);
-    expect(sent).toBe(id);
-  });
+  it.each([undefined, '', 'bad id <script>', 'x'.repeat(129)])(
+    'generates a UUID for %p',
+    (header) => {
+      const { id, sent } = call(header);
+      expect(id).toMatch(/^[0-9a-f-]{36}$/);
+      expect(sent).toBe(id);
+    },
+  );
 });

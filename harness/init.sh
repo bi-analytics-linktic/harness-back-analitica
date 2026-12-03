@@ -74,7 +74,6 @@ cleanup() {
 }
 trap cleanup EXIT INT TERM
 
-# ── Configuración del repo ──────────────────────────────────────────────────
 CFG_IGNORE=' '; CFG_REQUIRED=' '; CFG_ERROR=''
 if [ -f "$CONFIG" ]; then
   cfg="$(node -e '
@@ -98,7 +97,6 @@ $cfg
 EOF
 fi
 
-# ── Salida ──────────────────────────────────────────────────────────────────
 record()  { printf '%s\t%s\t%s\t%s\n' "$1" "$2" "$SECTION" "$3" >>"$ISSUES"; }
 section() { SECTION="$1"; printf '\n%s%s▸ %s%s\n' "$BOLD" "$BLUE" "$1" "$RESET"; }
 ok()      { printf '  %s✔%s %s\n' "$GREEN" "$RESET" "$1"; }
@@ -145,13 +143,57 @@ run_step() { # id etiqueta comando...
   fi
 }
 
+# Regla de comentarios (AGENTS.md §13.12, harness/reference/comentarios.md): solo lo detectable sin
+# criterio humano. Revisa comentarios de línea completa; los que siguen al código no se revisan.
+check_comments() { # carpetas o archivos...
+  local found
+  found="$(node -e '
+    const fs = require("fs"), path = require("path");
+    const EXT = /\.(ts|mts|mjs|js)$/;
+    const walk = (p) => !fs.existsSync(p) ? [] : fs.statSync(p).isFile() ? [p]
+      : fs.readdirSync(p, { withFileTypes: true }).filter((e) => !["node_modules", "dist", "coverage"].includes(e.name))
+          .flatMap((e) => walk(path.join(p, e.name)));
+    const DIRECTIVE = /^(@ts-|eslint-|prettier-ignore|#(end)?region\b|\/ <reference|@type\s|@typedef\s|@param\s\{)/;
+    // TODO(<responsable>): <motivo>. El responsable no lleva espacios ni paréntesis.
+    const TODO_OK = /\bTODO\([^)\s]+\):\s*\S/;
+    const CODE = [/^[\w$.]+(\(.*\)|\s*[-+*/]?=.*|\[.*\]);$/, /^(return|await|throw)\b.*;$/, /\{$/, /^\}/, /^import\s.+\sfrom\s/, /^export\s+(default|const|function|class|\{)/, /^(const|let|var)\s+[\w$]+\s*(:[^=]+)?=[^=]/];
+    const hits = { todo: [], code: [], banner: [] };
+    for (const file of process.argv.slice(1).flatMap(walk).filter((f) => EXT.test(f))) {
+      let inBlock = false;
+      fs.readFileSync(file, "utf8").split("\n").forEach((raw, i) => {
+        const line = raw.trim(), at = file + ":" + (i + 1);
+        const lineComment = line.startsWith("//");
+        const blockComment = inBlock || line.startsWith("/*");
+        if (line.startsWith("/*")) inBlock = true;
+        if (inBlock && line.includes("*/")) inBlock = false;
+        if (!lineComment && !blockComment) return;
+        const text = line.replace(/^\/\/+|^\/\*+|^\*+(?!\/)/, "").replace(/\*+\/$/, "").trim();
+        if (/\b(FIXME|XXX|HACK)\b/.test(text) || (/\bTODO\b/.test(text) && !TODO_OK.test(text))) hits.todo.push(at);
+        if (/[─━═]{3,}|[=~*#_-]{5,}/.test(text)) hits.banner.push(at);
+        if (lineComment && !DIRECTIVE.test(text) && CODE.some((re) => re.test(text))) hits.code.push(at);
+      });
+    }
+    const list = (xs) => xs.slice(0, 10).join(" ") + (xs.length > 10 ? " (+" + (xs.length - 10) + " más)" : "");
+    const out = (id, msg) => console.log(id + "\t" + msg);
+    if (hits.todo.length) out("comments.todo", "TODO sin la forma TODO(<responsable>): <motivo>, o FIXME/XXX/HACK: " + list(hits.todo));
+    if (hits.code.length) out("comments.commented-code", "Código comentado (bórralo; el historial está en git): " + list(hits.code));
+    if (hits.banner.length) out("comments.banner", "Separadores o banners en comentarios (divide en funciones o archivos): " + list(hits.banner));
+  ' "$@" 2>&1)"
+  local before=$((FAILS + WARNS))
+  while IFS="$(printf '\t')" read -r id msg; do
+    [ -n "$id" ] && issue "$id" "$msg"
+  done <<EOF
+$found
+EOF
+  [ "$((FAILS + WARNS))" -eq "$before" ] && ok "Comentarios sin TODO sueltos, código comentado ni banners (harness/reference/comentarios.md)"
+}
+
 if [ -f "$CONFIG" ]; then
   section "Configuración"
   info "$CONFIG: modo $([ "$STRICT" -eq 1 ] && echo estricto || echo advertencias)"
   [ -n "$CFG_ERROR" ] && warn "$CONFIG: $CFG_ERROR" config.invalid
 fi
 
-# ─────────────────────────────────────────────────────────────────────────────
 section "Harness"
 
 for f in $H/AGENTS.md $H/init.sh $H/decisiones/README.md $H/decisiones/_plantilla.md \
@@ -168,7 +210,6 @@ if [ -f $H/AGENTS.md ]; then
   if [ -z "$missing_sections" ]; then ok "$H/AGENTS.md tiene las secciones §0–§17"
   else issue harness.agents-md "$H/AGENTS.md incompleto; faltan:$missing_sections"; fi
 
-  # Todo archivo del harness referenciado en AGENTS.md debe existir.
   for ref in $(grep -oE "$H/(playbooks|reference|skills|agents|decisiones)/[A-Za-z0-9_./-]+\.md" $H/AGENTS.md | grep -v NNNN | sort -u); do
     [ -f "$ref" ] || issue harness.refs "AGENTS.md referencia $ref, pero no existe"
   done
@@ -192,7 +233,7 @@ grep -q "^@\./$H/AGENTS.md" GEMINI.md 2>/dev/null && ok "GEMINI.md importa $H/AG
 grep -q "$H/AGENTS.md" .cursor/rules/agents.mdc 2>/dev/null && ok "Regla de Cursor apunta a $H/AGENTS.md" || issue harness.bridges "La regla de Cursor no apunta a $H/AGENTS.md"
 
 agents_before=$((FAILS + WARNS))
-for ag in lider implementador revisor; do
+for ag in lider implementador revisor seguridad; do
   f="$H/agents/$ag.md"
   if [ ! -f "$f" ]; then issue harness.agents "Falta el agente $f"; continue; fi
   for key in name description tools model; do
@@ -200,9 +241,8 @@ for ag in lider implementador revisor; do
       || issue harness.agents "$f: falta '$key' en el frontmatter"
   done
 done
-[ "$((FAILS + WARNS))" -eq "$agents_before" ] && ok "Agentes lider, implementador y revisor definidos"
+[ "$((FAILS + WARNS))" -eq "$agents_before" ] && ok "Agentes lider, implementador, revisor y seguridad definidos"
 
-# ─────────────────────────────────────────────────────────────────────────────
 section "Decisiones"
 
 decision_count=0
@@ -222,7 +262,6 @@ dupes="$(ls $H/decisiones 2>/dev/null | grep -E '^[0-9]{4}-' | cut -c1-4 | sort 
 [ -n "$dupes" ] && issue decisions.dupes "Números de decisión duplicados: $dupes"
 ok "$decision_count decisión(es) revisada(s)"
 
-# ─────────────────────────────────────────────────────────────────────────────
 section "Progress"
 
 PROGRESS="$H/progress.md"
@@ -240,7 +279,6 @@ else
   info "Sin $PROGRESS: el líder lo crea desde la plantilla al iniciar una tarea"
 fi
 
-# ─────────────────────────────────────────────────────────────────────────────
 section "Git y secretos"
 
 if git rev-parse --show-toplevel >/dev/null 2>&1; then
@@ -264,13 +302,11 @@ else
   warn "No es un repositorio git" git.none
 fi
 
-# ─────────────────────────────────────────────────────────────────────────────
 PKG_NAME=''
 [ -f package.json ] && PKG_NAME="$(node -p "require('./package.json').name || ''" 2>/dev/null)"
 HARNESS_PKG='@bi-analytics/arness-back'
 
 if [ "$PKG_NAME" = "$HARNESS_PKG" ]; then
-  # Repo fuente del paquete: se verifica el CLI, no un proyecto NestJS.
   section "Paquete $HARNESS_PKG"
   info "Repo fuente del harness: se omiten las verificaciones de proyecto NestJS"
   need_file package.files bin/arness.mjs
@@ -279,10 +315,11 @@ if [ "$PKG_NAME" = "$HARNESS_PKG" ]; then
   for d in $H/decisiones/[0-9][0-9][0-9][0-9]-*.md; do
     [ -f "$d" ] && issue package.decisions "$d: el paquete no publica decisiones de proyecto; las del harness van en docs/adr/"
   done
+  section "Comentarios"
+  check_comments bin test $H/skills/nest-base/templates
   if [ "$QUICK" -eq 1 ]; then info "--quick: se omiten los tests del CLI"
   else run_step package.tests "Tests del CLI" node --test; fi
 else
-  # ── Instalación del harness (manifiesto e integridad) ─────────────────────
   section "Instalación del harness"
   if [ -f $H/.arness.json ]; then
     inst_v="$(node -p "require('./$H/.arness.json').version" 2>/dev/null)"
@@ -364,14 +401,12 @@ else
       || issue toolchain.scripts "package.json no define el script '$s'"
   done
 
-  # ───────────────────────────────────────────────────────────────────────────
   section "Estructura"
 
   for f in src/main.ts src/app.module.ts eslint.config.mjs .prettierrc .env.example \
-           FRONT.md Dockerfile azure-pipelines.yml postman/arness-back.postman_collection.json; do
+           FRONT.md Dockerfile azure-pipelines.yml; do
     need_file structure.files "$f"
   done
-  # Documentación del proyecto (AGENTS.md §12): FRONT.md en la raíz y docs/ con avance y pendientes.
   for f in docs/TECNICO.md docs/EVOLUTIVO.md docs/PENDIENTES.md; do
     need_file docs.files "$f"
   done
@@ -407,19 +442,19 @@ else
   fi
 
   if [ -f .env.example ]; then
-    for k in PORT DATABASES CACHE_ENABLED REDIS_URL; do
+    for k in NODE_ENV CACHE_ENABLED REDIS_URL; do
       grep -q "^$k=" .env.example || issue structure.env-example ".env.example no define $k"
     done
-    grep -q '^CORS_ORIGINS=' .env.example || issue security.cors-env ".env.example no define CORS_ORIGINS (allowlist de orígenes, AGENTS.md §9)"
-    dbs="$(grep -m1 '^DATABASES=' .env.example | cut -d= -f2 | tr ',' ' ')"
-    for db in $dbs; do
-      for part in HOST PORT NAME USER PASSWORD; do
+    # DATABASES vive en ENV_DEFAULTS; .env.example solo se consulta en proyectos anteriores a esa regla.
+    dbs="$(sed -nE "s/^[[:space:]]*DATABASES:[[:space:]]*'([^']*)'.*/\1/p" src/config/env.defaults.ts 2>/dev/null | head -1)"
+    [ -z "$dbs" ] && dbs="$(sed -nE 's/^#?[[:space:]]*DATABASES=//p' .env.example | head -1)"
+    for db in $(echo "$dbs" | tr ',' ' ' | tr '[:lower:]' '[:upper:]'); do
+      for part in HOST NAME USER PASSWORD SSL; do
         grep -q "^DB_${db}_${part}=" .env.example || issue structure.env-example ".env.example no define DB_${db}_${part}"
       done
     done
   fi
 
-  # ───────────────────────────────────────────────────────────────────────────
   section "Reglas de SQL"
 
   if [ -d src ]; then
@@ -437,7 +472,6 @@ else
     else ok "Sin escrituras ni DDL"; fi
   fi
 
-  # ───────────────────────────────────────────────────────────────────────────
   section "Arquitectura"
 
   if [ -f eslint.config.mjs ]; then
@@ -446,6 +480,9 @@ else
     else
       issue architecture.eslint-boundaries "eslint.config.mjs no aplica las fronteras: copia harness/skills/nest-base/templates/eslint.boundaries.mjs e impórtala (skill nest-base §4)"
     fi
+  else
+    # Nest 12 genera oxlint en lugar de ESLint: sin eslint.config.mjs no se verifican fronteras, SQL ni process.env.
+    issue architecture.eslint-boundaries "Falta eslint.config.mjs: las reglas del harness son de ESLint, no de oxlint (skill nest-base §4, AGENTS.md §2)"
   fi
 
   if [ -d src ]; then
@@ -519,11 +556,10 @@ EOF
     [ "$((FAILS + WARNS))" -eq "$arch_before" ] && ok "Fronteras, agrupación y patrón por endpoint (AGENTS.md §4 y §5)"
   fi
 
-  # ───────────────────────────────────────────────────────────────────────────
   section "Variables de entorno"
 
   if [ -d src ]; then
-    # Configuración centralizada (AGENTS.md §14): process.env solo en src/config/; los tests pueden usarlo.
+    # Los specs pueden preparar variables de entorno: se excluyen, igual que en configBoundaries de ESLint.
     if [ -f src/config/configuration.ts ]; then ok "src/config/configuration.ts"
     else issue env.configuration-file "Falta src/config/configuration.ts: copia harness/skills/nest-base/templates/config/ (configuracion.md, Dónde se leen)"; fi
 
@@ -538,20 +574,89 @@ EOF
     else issue env.eslint "eslint.config.mjs no aplica configBoundaries de eslint.boundaries.mjs (process.env solo en src/config/)"; fi
   fi
 
-  # ───────────────────────────────────────────────────────────────────────────
+  # Clases de variables (harness/reference/configuracion.md, Qué va en .env). Lee solo nombres de .env y
+  # .env.example; los valores se leen únicamente para verificar los placeholders de .env.example.
+  env_classes="$(node -e '
+    const fs = require("fs");
+    const out = (id, msg) => console.log(id + "\t" + msg);
+    const DEFAULTS_ONLY = /^(PORT|LOG_LEVEL|LOG_FORMAT|DATABASES|DB_[A-Z0-9_]+_(PORT|POOL_MAX|STATEMENT_TIMEOUT_MS)|CACHE_DEFAULT_TTL_SECONDS|CACHE_KEY_PREFIX|CACHE_OP_TIMEOUT_MS|CORS_MAX_AGE_SECONDS)$/;
+    const NO_SAFE_DEFAULT = /^(NODE_ENV|HTTP_TRUST_PROXY|REDIS_URL|DB_[A-Z0-9_]+_(HOST|NAME|USER|PASSWORD|SSL))$|SECRET|PASSWORD|TOKEN|API_KEY|PRIVATE|CREDENTIAL/;
+    const ALLOWED_IN_PRODUCTION_LIST = /^(NODE_ENV|DB_[A-Z0-9_]+_(HOST|NAME|USER|PASSWORD))$/;
+    const PLACEHOLDER = new Set(["", "change-me"]);
+    const entries = (file) => !fs.existsSync(file) ? [] : fs.readFileSync(file, "utf8").split("\n")
+      .map((l) => /^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=(.*)$/.exec(l)).filter(Boolean)
+      .map((m) => ({ name: m[1], value: m[2].trim().replace(/^(["\x27])(.*)\1$/, "$2") }));
+
+    for (const file of [".env.example", ".env"]) {
+      const bad = entries(file).map((e) => e.name).filter((n) => DEFAULTS_ONLY.test(n));
+      if (bad.length) out("env.defaults-only", file + " define variables que solo van en ENV_DEFAULTS (en .env.example, solo comentadas como opcionales): " + bad.join(", "));
+    }
+
+    const secrets = entries(".env.example").filter((e) =>
+      (/SECRET|PASSWORD|TOKEN|API_KEY|PRIVATE|CREDENTIAL/.test(e.name) && !PLACEHOLDER.has(e.value)) ||
+      (/^[a-z]+s?:\/\/[^:@\/]*:([^@\/]+)@/.test(e.value) && !/:change-me@/.test(e.value)));
+    if (secrets.length) out("env.example-secrets", ".env.example: usa el placeholder change-me en " + secrets.map((e) => e.name).join(", ") + " (nunca un valor real)");
+
+    const file = "src/config/env.defaults.ts";
+    if (fs.existsSync(file)) {
+      const src = fs.readFileSync(file, "utf8");
+      const block = (name, open, close) => { const i = src.indexOf("const " + name); if (i < 0) return ""; const a = src.indexOf(open, src.indexOf("=", i)); const b = src.indexOf(close, a); return a < 0 || b < 0 ? "" : src.slice(a, b); };
+      const defaults = [...block("ENV_DEFAULTS", "{", "}").matchAll(/^\s*["\x27]?([A-Z0-9_*]+)["\x27]?\s*:/gm)].map((m) => m[1]);
+      const required = [...block("REQUIRED_IN_PRODUCTION", "[", "]").matchAll(/["\x27]([^"\x27]+)["\x27]/g)].map((m) => m[1]);
+      const noDefault = defaults.filter((n) => NO_SAFE_DEFAULT.test(n));
+      const wildcards = [...defaults, ...required].filter((n) => n.includes("*"));
+      if (wildcards.length) out("env.defaults-content", file + ": sin comodines; declara cada base por su nombre (DB_MAIN_PORT, DB_MAIN_HOST): " + wildcards.join(", "));
+      if (noDefault.length) out("env.defaults-content", file + ": ENV_DEFAULTS no admite secretos ni valores por entorno sin default seguro: " + noDefault.join(", "));
+      const badRequired = required.filter((n) => !n.includes("*") && (defaults.includes(n) || !ALLOWED_IN_PRODUCTION_LIST.test(n)));
+      if (badRequired.length) out("env.required-in-production", file + ": REQUIRED_IN_PRODUCTION solo admite NODE_ENV y DB_<NOMBRE>_HOST, _NAME, _USER y _PASSWORD de cada base, y nunca una variable con default; sobran " + badRequired.join(", "));
+    }
+  ' 2>&1)"
+  env_classes_before=$((FAILS + WARNS))
+  while IFS="$(printf '\t')" read -r id msg; do
+    [ -n "$id" ] && issue "$id" "$msg"
+  done <<EOF
+$env_classes
+EOF
+  [ "$((FAILS + WARNS))" -eq "$env_classes_before" ] && ok "Variables según su clase: .env solo con secretos, valores por entorno y toggles (configuracion.md)"
+
+  section "Comentarios"
+  check_comments src test eslint.config.mjs eslint.boundaries.mjs vitest.config.ts vitest.config.e2e.ts
+
   section "Seguridad"
 
+  # CORS (contrato-http.md, CORS): con @bi/iam-sdk 1.2.0+ los orígenes vienen del IAM; sin esa versión
+  # queda abierto con '*' y sin credenciales, y el agente le pregunta al usuario qué hacer (AGENTS.md §0).
+  iam_sdk="$(node -e '
+    const fs = require("fs");
+    const read = (f) => { try { return JSON.parse(fs.readFileSync(f, "utf8")); } catch { return null; } };
+    const pkg = read("package.json") || {};
+    const spec = { ...pkg.devDependencies, ...pkg.dependencies }["@bi/iam-sdk"];
+    const installed = read("node_modules/@bi/iam-sdk/package.json");
+    const version = installed?.version ?? /(\d+\.\d+\.\d+)(?:\.tgz)?$/.exec(spec ?? "")?.[1] ?? "";
+    const [a, b] = version.split(".").map(Number);
+    console.log(version + "\t" + (version && (a > 1 || (a === 1 && b >= 2)) ? "iam" : "open"));
+  ' 2>/dev/null)"
+  iam_sdk_version="${iam_sdk%%$'\t'*}"
+  iam_sdk_mode="${iam_sdk##*$'\t'}"
   if [ -f src/main.ts ]; then
-    if grep -qE 'enableCors[[:space:]]*\([[:space:]]*\)|cors:[[:space:]]*true|origin:[[:space:]]*(true|["'"'"']\*["'"'"'])' src/main.ts; then
-      issue security.cors-open "src/main.ts abre CORS a cualquier origen: usa la allowlist de CORS_ORIGINS (contrato-http.md, CORS)"
-    elif grep -q 'enableCors' src/main.ts; then ok "CORS configurado en src/main.ts"
-    else issue security.cors "src/main.ts no configura CORS con la allowlist de CORS_ORIGINS (contrato-http.md, CORS)"; fi
+    if grep -qE 'origin:[[:space:]]*true' src/main.ts \
+      || { grep -qE 'credentials:[[:space:]]*true' src/main.ts && grep -qE 'origin:[[:space:]]*["'"'"']\*["'"'"']' src/main.ts; }; then
+      issue security.cors-open "src/main.ts refleja el origen o usa '*' con credenciales: usa buildCorsOptions de src/config/cors.ts (contrato-http.md, CORS)"
+    elif ! grep -q 'enableCors' src/main.ts; then
+      issue security.cors "src/main.ts no configura CORS: usa app.enableCors(buildCorsOptions(...)) (contrato-http.md, CORS)"
+    elif [ "$iam_sdk_mode" = iam ]; then
+      if grep -q 'IAM_ORIGINS' src/main.ts && grep -rqE "source:[[:space:]]*['\"]iam['\"]" src --include='*.ts'; then
+        ok "CORS con los orígenes del IAM (@bi/iam-sdk $iam_sdk_version)"
+      else
+        issue security.cors-iam "@bi/iam-sdk $iam_sdk_version trae los orígenes del IAM, pero CORS no los usa: origins: { source: 'iam', fallback: [] } en IamModule y app.enableCors(buildCorsOptions(app.get(IAM_ORIGINS).corsOrigin, ...)) (add-auth-sdk.md)"
+      fi
+    else
+      issue security.cors-sdk "CORS abierto a cualquier origen y sin credenciales: @bi/iam-sdk ${iam_sdk_version:-no está instalado}${iam_sdk_version:+ es anterior a la 1.2.0}. Pregúntale al usuario qué hacer: instalar la 1.2.0 o superior con su aprobación (add-auth-sdk.md) para tomar los orígenes del IAM, o dejarlo abierto y registrarlo en docs/PENDIENTES.md"
+    fi
   fi
-  if [ -f .env.example ] && grep -E '^CORS_ORIGINS=' .env.example | grep -q '\*'; then
-    issue security.cors-open ".env.example: CORS_ORIGINS no admite comodines"
-  fi
+  cors_legacy="$( { grep -lE '^(CORS_ORIGINS|CORS_LOCAL_ORIGINS)=' .env.example 2>/dev/null; grep -rlE 'CORS_ORIGINS|CORS_LOCAL_ORIGINS|resolveCorsOrigins' src --include='*.ts' --exclude='*.spec.ts' 2>/dev/null; } | tr '\n' ' ')"
+  [ -n "$cors_legacy" ] && issue security.cors-legacy "Quedan restos del CORS anterior (CORS_ORIGINS, CORS_LOCAL_ORIGINS): los orígenes vienen del IAM; retíralos de $cors_legacy(contrato-http.md, CORS)"
 
-  # Cabeceras de seguridad y proxy de confianza (contrato-http.md, Cabeceras de seguridad).
   if [ -f src/main.ts ]; then
     if grep -q 'securityHeaders' src/main.ts; then ok "Cabeceras de seguridad registradas en src/main.ts"
     else issue security.headers "src/main.ts no registra securityHeaders() (contrato-http.md, Cabeceras de seguridad)"; fi
@@ -563,26 +668,54 @@ EOF
     issue security.trust-proxy ".env.example usa HTTP_TRUST_PROXY_HOPS (número de saltos): reemplázala por HTTP_TRUST_PROXY (contrato-http.md, Cabeceras de seguridad)"
   fi
 
-  # ───────────────────────────────────────────────────────────────────────────
+  # Telemetría que genera nest new (Nest 12): envía datos a un servicio externo (AGENTS.md §2).
+  telemetry="$(node -p "const p=require('./package.json');['@nestjs/observe','@nestjs/mau'].filter(d=>(p.dependencies||{})[d]||(p.devDependencies||{})[d]).join(', ')" 2>/dev/null)"
+  if [ -n "$telemetry" ]; then
+    issue security.telemetry "package.json incluye $telemetry (telemetría hacia un servicio externo): quítalo junto con ObserveModule y el script deploy (skill nest-base §2)"
+  fi
+
   section "Logging"
 
-  # JSON en producción; formato legible solo en desarrollo (LOG_FORMAT=pretty, contrato-http.md "Logging").
   if node -e "process.exit(require('./package.json').dependencies?.['pino-pretty'] ? 0 : 1)" 2>/dev/null; then
     issue logging.pretty-production "pino-pretty está en dependencies: va solo en devDependencies (producción registra JSON)"
   fi
-  if [ -f .env.example ]; then
-    if grep -q '^LOG_FORMAT=' .env.example; then
-      if grep -qE '^NODE_ENV=production' .env.example && grep -qE '^LOG_FORMAT=pretty' .env.example; then
-        issue logging.pretty-production ".env.example combina NODE_ENV=production con LOG_FORMAT=pretty (la app no arranca así)"
-      else
-        ok "LOG_FORMAT definido en .env.example"
-      fi
-    else
-      issue logging.format-env ".env.example no define LOG_FORMAT (json|pretty; configuracion.md, App)"
-    fi
+  if [ -f .env.example ] && grep -qE '^NODE_ENV=production' .env.example && grep -qE '^LOG_FORMAT=pretty' .env.example; then
+    issue logging.pretty-production ".env.example combina NODE_ENV=production con LOG_FORMAT=pretty (la app no arranca así)"
   fi
 
-  # ───────────────────────────────────────────────────────────────────────────
+  section "Postman"
+
+  postman="$(node -e '
+    const fs = require("fs");
+    const out = (id, msg) => console.log(id + "\t" + msg);
+    const REF = " (harness/reference/postman.md)";
+    let name = "";
+    try { name = JSON.parse(fs.readFileSync("package.json", "utf8")).name || ""; } catch {}
+    const cols = fs.existsSync("postman") ? fs.readdirSync("postman").filter((f) => f.endsWith(".postman_collection.json")) : [];
+    if (cols.length === 0) { out("postman.collection", "Falta postman/" + (name || "<nombre-proyecto>") + ".postman_collection.json" + REF); process.exit(0); }
+    if (cols.length > 1) out("postman.collection", "Hay " + cols.length + " colecciones en postman/: debe haber una sola" + REF);
+    const file = "postman/" + cols[0];
+    if (name && cols[0] !== name + ".postman_collection.json")
+      out("postman.collection", file + ": renómbrala a postman/" + name + ".postman_collection.json (name de package.json)" + REF);
+    const raw = fs.readFileSync(file, "utf8");
+    let col;
+    try { col = JSON.parse(raw); } catch { out("postman.collection", file + ": JSON inválido" + REF); process.exit(0); }
+
+    // Credenciales: variables con nombre de secreto y valor, o tokens escritos a mano. Nunca se muestra el valor.
+    const SECRET_KEY = /pass(word)?|secret|token|cookie|api[_-]?key|credential/i;
+    const secrets = (col.variable || []).filter((v) => SECRET_KEY.test(v.key || "") && String(v.value ?? "").trim() !== "").map((v) => v.key);
+    if (/Bearer\s+(?!\{\{)[A-Za-z0-9._~+\/-]{8,}/.test(raw)) secrets.push("Bearer escrito a mano");
+    if (/eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/.test(raw)) secrets.push("JWT");
+    if (secrets.length) out("postman.secrets", file + ": credenciales o tokens (" + secrets.join(", ") + "). Déjalos vacíos en el repo" + REF);
+  ' 2>&1)"
+  postman_before=$((FAILS + WARNS))
+  while IFS="$(printf '\t')" read -r id msg; do
+    [ -n "$id" ] && issue "$id" "$msg"
+  done <<EOF
+$postman
+EOF
+  [ "$((FAILS + WARNS))" -eq "$postman_before" ] && ok "Colección de Postman según el estándar (harness/reference/postman.md)"
+
   if [ "$QUICK" -eq 1 ]; then
     section "Calidad"
     info "--quick: se omiten dependencias, lint, formato, build, tests y health"
@@ -604,7 +737,6 @@ EOF
       run_step quality.test "Tests unitarios" pnpm run -s test -- --ci
       [ "$E2E" -eq 1 ] && run_step quality.e2e "Tests e2e" pnpm run -s test:e2e -- --ci
 
-      # ─────────────────────────────────────────────────────────────────────
       if [ "$HEALTH" -eq 1 ]; then
         section "Health"
         port="${PORT:-}"
@@ -614,6 +746,7 @@ EOF
             [ -n "$port" ] && break
           done
         fi
+        [ -z "$port" ] && port="$(sed -nE "s/^[[:space:]]*PORT:[[:space:]]*'([0-9]+)'.*/\1/p" src/config/env.defaults.ts 2>/dev/null | head -1)"
         url="${HEALTH_URL:-http://localhost:${port:-3000}/health}"
         body="$LOG_DIR/health.json"
 
@@ -678,14 +811,12 @@ EOF
   fi
 fi
 
-# ─────────────────────────────────────────────────────────────────────────────
 EXIT=0
 { [ "$CRITS" -gt 0 ] || [ "$FAILS" -gt 0 ]; } && EXIT=1
 MODE=$([ "$STRICT" -eq 1 ] && echo strict || echo default)
 
 printf '\n%s──────────────────────────────────────────────%s\n' "$BOLD" "$RESET"
 if [ -s "$ISSUES" ]; then
-  # Resumen agrupado por categoría (sección de la revisión).
   printf '%sResumen por categoría:%s\n' "$BOLD" "$RESET"
   awk -F'\t' '$1!="ignored"{ if (!($3 in seen)) { seen[$3]=1; order[++n]=$3 } items[$3]=items[$3] "    - [" $1 "] " $4 ($2!="-" ? " (" $2 ")" : "") "\n" }
     END { for (i=1;i<=n;i++) printf "  %s\n%s", order[i], items[order[i]] }' "$ISSUES"
