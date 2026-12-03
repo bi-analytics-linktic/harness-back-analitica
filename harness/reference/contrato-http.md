@@ -67,23 +67,44 @@ Además quita `X-Powered-By`.
 
 ## CORS
 
-Allowlist por entorno: solo los orígenes de `CORS_ORIGINS` reciben `Access-Control-Allow-Origin`. Implementación de referencia: `harness/skills/nest-base/templates/cors/cors.ts` → `src/config/cors.ts`.
+**Los orígenes vienen del IAM** (ADR 0028). Los registra el proyecto del IAM y `@bi/iam-sdk` 1.2.0 o superior los sirve en memoria (`OriginsProvider`, token `IAM_ORIGINS`), con refresco en segundo plano. No hay `CORS_ORIGINS` ni lista local. Implementación de referencia: `harness/skills/nest-base/templates/cors/cors.ts` → `src/config/cors.ts`.
 
-| Opción de `app.enableCors()` | Valor |
-|---|---|
-| `origin` | función que acepta solo los orígenes exactos de `CORS_ORIGINS` (sin `Origin` → sin cabeceras CORS) |
-| `methods` | `GET, POST, OPTIONS` |
-| `allowedHeaders` | `Authorization, Content-Type, X-Request-Id` |
-| `exposedHeaders` | `X-Cache, X-Request-Id` |
-| `credentials` | `true`: la sesión de autenticación va en cookies `HttpOnly`. Es seguro solo porque `origin` compara contra la allowlist exacta |
-| `maxAge` | `CORS_MAX_AGE_SECONDS` (default 600) |
-| `optionsSuccessStatus` | `204` |
+```ts
+// app.module.ts, en IamModule.forRootAsync (add-auth-sdk.md)
+origins: { source: 'iam', fallback: [], onError: (error) => logger.warn(`IAM origins: ${(error as { code?: string }).code}`) },
+routes: { allowedOrigins: 'iam', onError },
 
-- **Validación al arrancar** (`src/config/`): `CORS_ORIGINS` es obligatoria; se rechazan `*` y comodines, valores que no son un origen (`esquema://host[:puerto]`, sin ruta) y `http://` fuera de `localhost`, `127.0.0.1` o `[::1]`.
-- **Prohibido:** `enableCors()` sin opciones, `origin: true`, `origin: '*'`, reflejar el `Origin` recibido, o `credentials: true` con cualquier `origin` que no sea la allowlist exacta.
-- **Mismos orígenes en la autenticación:** `CORS_ORIGINS` es también el `allowedOrigins` de las rutas de autenticación (`/api/v1/auth`), que verifican el `Origin` de cada petición. No se mantiene una segunda lista.
-- **Tests:** `src/config/cors.spec.ts` (parseo y validación) y `test/cors.e2e-spec.ts`: preflight permitido → `204` con `Access-Control-Allow-Origin`, `Access-Control-Allow-Credentials: true`, métodos, cabeceras y `max-age`; preflight de un origen no permitido → sin `Access-Control-Allow-Origin` ni `Access-Control-Allow-Credentials`.
-- `init.sh` advierte si `.env.example` no define `CORS_ORIGINS` o lo define con `*`, y si `src/main.ts` no llama a `enableCors` o lo abre a cualquier origen.
+// main.ts
+app.enableCors(buildCorsOptions(app.get<OriginsProvider>(IAM_ORIGINS).corsOrigin, cors.maxAgeSeconds));
+```
+
+| Opción de `app.enableCors()` | Con `@bi/iam-sdk` 1.2.0+ | Sin la 1.2.0 (abierto) |
+|---|---|---|
+| `origin` | `corsOrigin` del SDK: solo los orígenes exactos registrados en el IAM (sin `Origin` → sin cabeceras CORS) | `'*'` |
+| `credentials` | `true`: la sesión va en cookies `HttpOnly`. Es seguro solo porque el SDK compara contra la lista exacta del IAM | `false`: con `'*'` el navegador no envía ni acepta cookies de sesión |
+| `methods` | `GET, POST, OPTIONS` | igual |
+| `allowedHeaders` | `Authorization, Content-Type, X-Request-Id` | igual |
+| `exposedHeaders` | `X-Cache, X-Request-Id` | igual |
+| `maxAge` | `CORS_MAX_AGE_SECONDS` (`ENV_DEFAULTS`, 600) | igual |
+| `optionsSuccessStatus` | `204` | igual |
+
+- **`fallback: []`:** si el IAM no ha respondido al arrancar (el SDK espera hasta 3 s), o el proyecto no tiene orígenes registrados (`IAM_ORIGINS_EMPTY` en `onError`), **ningún origen pasa** hasta que el IAM conteste. Si el IAM cae después, el SDK conserva la última lista buena.
+- **Mismos orígenes en la autenticación:** `routes.allowedOrigins: 'iam'` hace que las rutas `/api/v1/auth` verifiquen el `Origin` contra la misma lista. No se mantiene una segunda lista.
+- **Orígenes locales:** el SDK acepta `http://localhost`. Regístralos solo en el proyecto del IAM de desarrollo: si el proyecto que usa producción los tiene, producción los permitiría con credenciales.
+- **Sin `@bi/iam-sdk` 1.2.0 o superior:**
+  - `main.ts` usa `buildCorsOptions(null, …)` y registra `OPEN_CORS_WARNING` al arrancar;
+  - el front en otro origen no puede usar la sesión;
+  - el agente **le pregunta al usuario qué hacer** (instalar la 1.2.0 o superior con su aprobación, o dejarlo abierto y registrarlo en `docs/PENDIENTES.md`), sin cerrarlo ni instalar por su cuenta (AGENTS.md §0).
+- **Prohibido:** `origin: true`, reflejar el `Origin` recibido, `'*'` con `credentials: true`, o dejarlo abierto con el SDK 1.2.0 o superior instalado.
+- **Tests:** `src/config/cors.spec.ts` y `test/cors.e2e-spec.ts`.
+  - Con los orígenes del IAM, un preflight permitido responde `204` con `Access-Control-Allow-Origin`, `Access-Control-Allow-Credentials: true`, métodos, cabeceras y `max-age`; un origen no registrado no recibe `Access-Control-Allow-Origin` ni `Access-Control-Allow-Credentials`.
+  - Sin la 1.2.0, la respuesta lleva `Access-Control-Allow-Origin: *` y no lleva `Access-Control-Allow-Credentials`.
+- **`init.sh`** advierte:
+  - `security.cors`: `src/main.ts` no llama a `enableCors`;
+  - `security.cors-open`: refleja el origen o usa `'*'` con credenciales;
+  - `security.cors-sdk`: CORS abierto porque el SDK falta o es anterior a la 1.2.0 (pregúntale al usuario);
+  - `security.cors-iam`: el SDK es 1.2.0 o superior, pero no se usan sus orígenes;
+  - `security.cors-legacy`: quedan `CORS_ORIGINS` o `CORS_LOCAL_ORIGINS`.
 
 ## Caché
 

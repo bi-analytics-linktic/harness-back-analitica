@@ -6,48 +6,19 @@ export const CORS_ALLOWED_HEADERS = ['Authorization', 'Content-Type', 'X-Request
 export const CORS_EXPOSED_HEADERS = ['X-Cache', 'X-Request-Id'];
 export const CORS_DEFAULT_MAX_AGE_SECONDS = 600;
 
-const LOCAL_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]']);
+/** Minimum @bi/iam-sdk version that serves the front origins registered in the IAM (IAM_ORIGINS). */
+export const IAM_ORIGINS_MIN_SDK_VERSION = '1.2.0';
 
-/**
- * Parses CORS_ORIGINS (comma separated) into exact origins.
- * Throws on an empty list, wildcards, values that are not an origin, or http:// outside localhost.
- */
-export function parseCorsOrigins(raw: string | undefined): string[] {
-  const items = (raw ?? '')
-    .split(',')
-    .map((item) => item.trim())
-    .filter(Boolean);
-  if (items.length === 0) {
-    throw new Error('CORS_ORIGINS is required: list the allowed origins separated by commas');
-  }
-  return [
-    ...new Set(
-      items.map((item) => {
-        if (item.includes('*')) {
-          throw new Error(`CORS_ORIGINS does not accept wildcards: ${item}`);
-        }
-        let url: URL;
-        try {
-          url = new URL(item);
-        } catch {
-          throw new Error(`CORS_ORIGINS has an invalid origin: ${item}`);
-        }
-        if (url.origin === 'null' || url.origin !== item.replace(/\/$/, '')) {
-          throw new Error(`CORS_ORIGINS must contain origins only (scheme://host[:port]): ${item}`);
-        }
-        if (
-          url.protocol !== 'https:' &&
-          !(url.protocol === 'http:' && LOCAL_HOSTS.has(url.hostname))
-        ) {
-          throw new Error(`CORS_ORIGINS requires https:// except for localhost: ${item}`);
-        }
-        return url.origin;
-      }),
-    ),
-  ];
-}
+export const OPEN_CORS_WARNING =
+  `CORS is open to any origin, without credentials: install @bi/iam-sdk ${IAM_ORIGINS_MIN_SDK_VERSION}+ ` +
+  'to take the front origins from the IAM (harness/playbooks/add-auth-sdk.md)';
 
-/** Parses CORS_MAX_AGE_SECONDS; defaults to 600 seconds. */
+/** The corsOrigin of the OriginsProvider that @bi/iam-sdk registers as IAM_ORIGINS. */
+export type IamCorsOrigin = (
+  origin: string | undefined,
+  callback: (err: Error | null, allow?: boolean) => void,
+) => void;
+
 export function parseCorsMaxAge(raw: string | undefined): number {
   if (raw === undefined || raw.trim() === '') return CORS_DEFAULT_MAX_AGE_SECONDS;
   const value = Number(raw);
@@ -58,22 +29,24 @@ export function parseCorsMaxAge(raw: string | undefined): number {
 }
 
 /**
- * Options for app.enableCors(): only origins in the allowlist get Access-Control-Allow-Origin.
- * credentials is true because the auth session lives in HttpOnly cookies; it is safe only because
- * the origin is checked against the exact allowlist (never *, never the reflected Origin).
+ * With the IAM origins, credentials is true because the session lives in HttpOnly cookies: it is safe
+ * only because the SDK allows the exact origins registered in the IAM, never the reflected Origin.
+ * Without them (iamOrigin null) CORS stays open with '*' and WITHOUT credentials: browsers never
+ * send the session cookies with '*', so another site cannot use a user's session.
  */
-export function buildCorsOptions(origins: readonly string[], maxAgeSeconds: number): CorsOptions {
-  const allowed = new Set(origins);
-  return {
-    origin: (
-      origin: string | undefined,
-      callback: (err: Error | null, allow?: boolean) => void,
-    ): void => callback(null, origin !== undefined && allowed.has(origin)),
+export function buildCorsOptions(
+  iamOrigin: IamCorsOrigin | null,
+  maxAgeSeconds: number,
+): CorsOptions {
+  const common = {
     methods: CORS_METHODS,
     allowedHeaders: CORS_ALLOWED_HEADERS,
     exposedHeaders: CORS_EXPOSED_HEADERS,
-    credentials: true,
     maxAge: maxAgeSeconds,
     optionsSuccessStatus: 204,
   };
+  if (iamOrigin === null) {
+    return { ...common, origin: '*', credentials: false };
+  }
+  return { ...common, origin: iamOrigin, credentials: true };
 }

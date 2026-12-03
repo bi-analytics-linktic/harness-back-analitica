@@ -1,13 +1,12 @@
 // @ts-check
-// ESLint del harness (AGENTS.md §4, §5, §6, §13 y §14).
 import eslint from '@eslint/js';
 import eslintPluginPrettierRecommended from 'eslint-plugin-prettier/recommended';
 import globals from 'globals';
 import tseslint from 'typescript-eslint';
 import { architectureBoundaries, configBoundaries } from './eslint.boundaries.mjs';
 
-// Las palabras clave SQL se escriben en MAYÚSCULAS por convención. Detecta el SQL al inicio del
-// literal, también tras saltos de línea o paréntesis (subconsultas), incluidas escrituras.
+// Matches SQL keywords, UPPERCASE by convention, at the start of a literal, also after line
+// breaks or an opening parenthesis (subqueries). Writes are included so they are caught anywhere.
 const SQL_TEXT = '^[\\s(]*(SELECT|WITH|INSERT|UPDATE|DELETE|MERGE)\\s';
 const SQL_WRITE =
   '\\b(INSERT\\s+INTO|UPDATE\\s+\\S+\\s+SET|DELETE\\s+FROM|MERGE\\s+INTO|TRUNCATE|DROP\\s|ALTER\\s|CREATE\\s|GRANT\\s|REVOKE\\s)';
@@ -22,8 +21,8 @@ export default tseslint.config(
   eslintPluginPrettierRecommended,
   {
     languageOptions: {
-      globals: { ...globals.node, ...globals.jest },
-      sourceType: 'commonjs',
+      globals: { ...globals.node, ...globals.vitest },
+      sourceType: 'module',
       parserOptions: { projectService: true, tsconfigRootDir: import.meta.dirname },
     },
   },
@@ -53,9 +52,7 @@ export default tseslint.config(
       ],
     },
   },
-  // Fronteras: common no importa de modules y los módulos no se importan entre sí.
   ...architectureBoundaries,
-  // Configuración: process.env solo en src/config/ (configuration.ts).
   ...configBoundaries,
   {
     files: ['src/common/database/**/*.ts', 'src/**/*.repository.ts', 'src/**/*.repository.spec.ts'],

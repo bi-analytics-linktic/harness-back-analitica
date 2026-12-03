@@ -1,6 +1,6 @@
 #!/usr/bin/env node
-// arness — instala, sincroniza y verifica el harness de @bi-analytics/arness-back en un repositorio.
-// Sin dependencias: solo módulos de Node (>= 20).
+// Sin dependencias a propósito: solo módulos de Node (>= 20), para que el CLI corra en cualquier
+// repo sin instalar nada más.
 import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -10,13 +10,13 @@ import { fileURLToPath } from 'node:url';
 
 const PKG_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const PKG = JSON.parse(fs.readFileSync(path.join(PKG_ROOT, 'package.json'), 'utf8'));
-// Se publica en el registro público de npm (ADR 0013).
+// name@version y no una URL de git: el paquete se publica en el registro público de npm (ADR 0013).
 const INSTALL_SPEC = `${PKG.name}@${PKG.version}`;
 
 const H = 'harness';
 const MANIFEST = `${H}/.arness.json`;
 const CONFIG = `${H}/arness.config.json`;
-// Respaldo de la versión anterior antes de cada sync; se ignora a sí mismo en git.
+// Escribe su propio .gitignore: los respaldos nunca llegan al repo.
 const BACKUP_DIR = `${H}/.arness-backup`;
 const BACKUPS_KEPT = 3;
 const MANIFEST_SCHEMA = 1;
@@ -24,7 +24,7 @@ const MANIFEST_SCHEMA = 1;
 const OWNED_PREFIXES = [`${H}/decisiones/`, `${H}/progress.md`, MANIFEST, CONFIG, `${BACKUP_DIR}/`];
 const DECISION_SKELETON = [`${H}/decisiones/README.md`, `${H}/decisiones/_plantilla.md`];
 
-// Puentes de la raíz: cada herramienta busca en rutas fijas (ADR 0002).
+// Cada herramienta busca sus instrucciones en rutas fijas de la raíz (ADR 0002).
 const BRIDGE_FILES = {
   'CLAUDE.md': `# CLAUDE.md
 
@@ -55,8 +55,6 @@ const BRIDGE_LINKS = [
   { link: '.agents/skills', target: `../${H}/skills`, type: 'dir' },
 ];
 
-// ── utilidades ───────────────────────────────────────────────────────────────
-
 class CliError extends Error {}
 
 const sha256 = (buf) => createHash('sha256').update(buf).digest('hex');
@@ -73,7 +71,7 @@ function walk(dir, base = dir) {
   return out;
 }
 
-/** Archivos gestionados que ofrece esta versión del paquete: rel → { content, mode }. */
+/** Map rel → { content, mode } de los archivos gestionados de esta versión del paquete. */
 function packageFiles() {
   const files = new Map();
   for (const rel of walk(path.join(PKG_ROOT, H)).map((r) => `${H}/${r}`)) {
@@ -87,7 +85,7 @@ function packageFiles() {
   return files;
 }
 
-/** Lleva un manifiesto de cualquier versión anterior al formato actual (idempotente). */
+/** Idempotente: acepta un manifiesto de cualquier versión anterior o ya migrado. */
 function migrateManifest(raw) {
   return { ...raw, schema: MANIFEST_SCHEMA, files: raw.files ?? {}, links: raw.links ?? {} };
 }
@@ -125,7 +123,6 @@ function exists(abs) {
   }
 }
 
-/** Sube desde cwd hasta encontrar una carpeta con harness/ instalado. */
 function findRoot(start = process.cwd()) {
   let dir = path.resolve(start);
   for (;;) {
@@ -136,7 +133,7 @@ function findRoot(start = process.cwd()) {
   }
 }
 
-/** Crea los enlaces de la raíz; si el sistema no permite symlinks (Windows), copia. */
+/** Si el sistema no permite symlinks (Windows), copia los archivos en lugar de enlazarlos. */
 function createLinks(root, previous = {}, { force = false, forceCopy = false } = {}) {
   const result = {};
   for (const { link, target, type } of BRIDGE_LINKS) {
@@ -186,7 +183,6 @@ function ensureGitignore(root) {
   return true;
 }
 
-/** Copia la base instalada (archivos del manifiesto + manifiesto) antes de sobrescribirla. */
 function backupBase(root, manifest) {
   const stamp = new Date().toISOString().replace(/[-:]/g, '').replace(/\..+/, '');
   const dir = path.join(root, BACKUP_DIR, `${stamp}-v${manifest.version}`);
@@ -205,7 +201,7 @@ function backupBase(root, manifest) {
   return path.relative(root, dir);
 }
 
-/** Respaldos disponibles, del más antiguo al más reciente. */
+/** Ordenados del más antiguo al más reciente. */
 function listBackups(root) {
   const abs = path.join(root, BACKUP_DIR);
   if (!fs.existsSync(abs)) return [];
@@ -216,7 +212,7 @@ function listBackups(root) {
     .sort();
 }
 
-/** Diff unificado entre lo instalado y lo nuevo (requiere git; si no está, se omite). */
+/** Requiere git: si no está instalado, no muestra el diff. */
 function showDiff(root, rel, next) {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'arness-diff-'));
   const nextPath = path.join(tmp, path.basename(rel));
@@ -230,7 +226,6 @@ function showDiff(root, rel, next) {
   log(res.stdout.replaceAll(nextPath, `(nuevo) ${rel}`).replaceAll(current, rel).trimEnd());
 }
 
-/** Compara lo instalado con el manifiesto: archivos editados a mano o faltantes. */
 function integrity(root, manifest) {
   const modified = [];
   const missing = [];
@@ -241,8 +236,6 @@ function integrity(root, manifest) {
   }
   return { modified, missing };
 }
-
-// ── comandos ─────────────────────────────────────────────────────────────────
 
 function cmdInit(opts) {
   const root = path.resolve(opts.dir ?? process.cwd());
@@ -284,7 +277,6 @@ function cmdSync(opts) {
   const next = packageFiles();
   const { modified, missing } = integrity(root, manifest);
 
-  // Archivos nuevos del paquete que chocan con algo que ya existe en el repo.
   const collisions = [...next.keys()].filter((rel) => {
     if (rel in manifest.files) return false;
     const abs = path.join(root, rel);
@@ -384,7 +376,7 @@ function cmdRollback(opts) {
   log('  Recuerda volver a fijar ese tag en la devDependency si la cambiaste.');
 }
 
-// Dónde mirar para resolver cada categoría de hallazgo de init.sh.
+// Cada clave es el prefijo del id de un hallazgo de init.sh (sql.outside → sql).
 const DOCTOR_HINTS = {
   config: 'Revisa harness/arness.config.json (JSON válido; cada ignore lleva motivo).',
   harness: 'Restaura la base con arness sync (o arness sync --force si se editó a mano).',
@@ -395,15 +387,16 @@ const DOCTOR_HINTS = {
   install: 'Instala o actualiza el paquete (README de @bi-analytics/arness-back) y ejecuta arness sync.',
   toolchain: 'Skill nest-base §1 y §4: .nvmrc, packageManager, lockfile y scripts. Nueva LTS de Node: harness/playbooks/update-node-lts.md (análisis y aprobación humana).',
   structure: 'AGENTS.md §4 y skill nest-base §4–§5. Adóptalo cuando convenga; no bloquea.',
-  sql: 'AGENTS.md §6: SQL solo en *.sql.ts y sin escrituras.',
+  sql: 'AGENTS.md §6 y harness/reference/sql.md: SQL solo en *.sql.ts y sin escrituras.',
   docs: 'AGENTS.md §12: copia harness/skills/nest-base/templates/docs/ (EVOLUTIVO.md solo avance; PENDIENTES.md lo abierto).',
-  env: 'harness/reference/configuracion.md (Dónde se leen las variables): process.env solo en src/config/configuration.ts.',
+  env: 'harness/reference/configuracion.md: process.env solo en src/config/configuration.ts; .env solo con secretos (change-me en .env.example), valores por entorno y toggles; el resto en ENV_DEFAULTS.',
   logging: 'harness/reference/contrato-http.md (Logging): LOG_FORMAT=json|pretty y pino-pretty solo en devDependencies.',
   quality: 'pnpm install, pnpm lint, pnpm build, pnpm test.',
   health: 'harness/reference/contrato-http.md (Health) y la conexión a cada BD.',
+  postman: 'harness/reference/postman.md: una colección postman/<nombre-proyecto>.postman_collection.json, sin secretos.',
+  comments: 'harness/reference/comentarios.md: solo las seis excepciones de Clean Code; TODO(<responsable>) con entrada en docs/PENDIENTES.md, sin código comentado ni banners.',
 };
 
-// Catálogo de novedades adoptables (parte de la base): lo leen doctor y sync.
 const NOVELTIES = `${H}/reference/novedades.json`;
 const NOVELTY_TYPES = { seguridad: 'Seguridad', recomendada: 'Recomendadas', opcional: 'Opcionales' };
 
@@ -418,7 +411,7 @@ function compareVersions(a, b) {
   return 0;
 }
 
-/** Novedades de un catálogo (texto JSON); [] si no existe (bases anteriores a 0.2.0). */
+/** [] sin catálogo: las bases anteriores a 0.2.0 no lo traen. */
 function parseNovelties(text) {
   if (!text) return [];
   const catalog = JSON.parse(text);
@@ -619,8 +612,6 @@ function cmdDecisionNew(title) {
   log(`✔ Creada ${H}/decisiones/${file} (Propuesta) y agregada al índice.`);
   log('  Completa contexto, decisión y alcance; un humano la pasa a Aceptada.');
 }
-
-// ── entrada ──────────────────────────────────────────────────────────────────
 
 const list = (items) => items.map((i) => `  - ${i}`).join('\n');
 

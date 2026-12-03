@@ -28,8 +28,7 @@ const config = [
   })),
 ];
 
-/** Mensajes de no-restricted-imports al importar `source` desde `file`. */
-function lint(file, source) {
+function restrictedImportMessages(file, source) {
   const linter = new eslint.Linter({ cwd: PROJECT });
   return linter
     .verify(`import x from '${source}';\nexport default x;\n`, config, { filename: path.join(PROJECT, file) })
@@ -40,11 +39,11 @@ function lint(file, source) {
 }
 
 const forbidden = (file, source, reason) => {
-  const messages = lint(file, source);
+  const messages = restrictedImportMessages(file, source);
   assert.equal(messages.length, 1, `${file} → ${source} debería fallar`);
   assert.ok(messages[0].includes(reason), messages[0]);
 };
-const allowed = (file, source) => assert.deepEqual(lint(file, source), [], `${file} → ${source} debería pasar`);
+const allowed = (file, source) => assert.deepEqual(restrictedImportMessages(file, source), [], `${file} → ${source} debería pasar`);
 
 describe('plantilla eslint.boundaries.mjs', { skip: !eslint && 'eslint no está instalado: ejecuta pnpm install' }, () => {
   it('src/common no importa de src/modules', () => {
@@ -92,8 +91,7 @@ describe('plantilla eslint.boundaries.mjs', { skip: !eslint && 'eslint no está 
 describe('plantilla eslint.boundaries.mjs: configBoundaries', { skip: !eslint && 'eslint no está instalado: ejecuta pnpm install' }, () => {
   const envConfig = [{ files: ['**/*.ts'], languageOptions: { sourceType: 'module' } }, ...configBoundaries];
 
-  /** Mensajes de no-restricted-properties para `code` en `file`. */
-  const lintEnv = (file, code) =>
+  const processEnvMessages = (file, code) =>
     new eslint.Linter({ cwd: PROJECT })
       .verify(code, envConfig, { filename: path.join(PROJECT, file) })
       .map((m) => {
@@ -105,14 +103,14 @@ describe('plantilla eslint.boundaries.mjs: configBoundaries', { skip: !eslint &&
 
   it('process.env fuera de src/config/ falla, también desestructurado', () => {
     for (const file of ['src/main.ts', 'src/common/cache/cache.service.ts', 'src/modules/fidu/cartera/resumen/resumen.service.ts']) {
-      assert.deepEqual(lintEnv(file, 'export const port = process.env.PORT;\n'), [RESTRICTED], file);
+      assert.deepEqual(processEnvMessages(file, 'export const port = process.env.PORT;\n'), [RESTRICTED], file);
     }
-    assert.deepEqual(lintEnv('src/main.ts', 'const { env } = process;\nexport default env;\n'), [RESTRICTED]);
+    assert.deepEqual(processEnvMessages('src/main.ts', 'const { env } = process;\nexport default env;\n'), [RESTRICTED]);
   });
 
   it('src/config/ y los tests pueden leer process.env', () => {
     for (const file of ['src/config/configuration.ts', 'src/config/env.validation.ts', 'src/common/cache/cache.service.spec.ts', 'test/health.e2e-spec.ts']) {
-      assert.deepEqual(lintEnv(file, 'export const port = process.env.PORT;\n'), [], file);
+      assert.deepEqual(processEnvMessages(file, 'export const port = process.env.PORT;\n'), [], file);
     }
   });
 });

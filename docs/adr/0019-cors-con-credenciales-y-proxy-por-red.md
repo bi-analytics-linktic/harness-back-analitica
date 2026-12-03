@@ -1,6 +1,6 @@
 # 0019. CORS con credenciales, proxy de confianza por red y rutas de auth en /api/v1/auth
 
-- **Estado:** Aceptada
+- **Estado:** Aceptada (CORS reemplazado por 0028: los orígenes vienen del IAM; el proxy de confianza y las rutas en `/api/v1/auth` siguen vigentes)
 - **Fecha:** 2026-11-11
 - **Decidido por:** Equipo backend de Analítica (solicitud humana)
 - **Alcance:** plantillas `templates/cors/` y `templates/config/configuration.ts` (con sus specs y el e2e de CORS), AGENTS.md §9 y §13, `contrato-http.md`, `configuracion.md`, skill `nest-base`, `review.md`, `init.sh`, catálogo de novedades y playbook `add-auth-sdk.md`

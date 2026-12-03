@@ -15,7 +15,7 @@ Referencia: `AGENTS.md` §4 y §5.
      |---|---|---|
      ```
 4. Registra el módulo en su padre (el módulo del cliente o `app.module.ts`).
-5. Crea la carpeta `<cliente>/<modulo>` en la colección de Postman y un encabezado `## <Módulo>` en `FRONT.md`.
+5. En la colección de Postman, crea la carpeta `<cliente>` (si no existe) y dentro la subcarpeta `<modulo>`, con los mismos nombres que en `src/modules/` (`harness/reference/postman.md`). Agrega un encabezado `## <Módulo>` en `FRONT.md`.
 6. Agrega endpoints con `new-endpoint.md`.
 7. Agrega el módulo a la tabla de módulos de `docs/TECNICO.md` y una entrada en `docs/EVOLUTIVO.md` (solo avance; lo abierto va a `docs/PENDIENTES.md`).
 8. Corre `./harness/init.sh`.

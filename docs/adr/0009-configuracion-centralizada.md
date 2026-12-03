@@ -1,6 +1,6 @@
 # 0009. Configuración centralizada: process.env solo en src/config/configuration.ts
 
-- **Estado:** Aceptada
+- **Estado:** Aceptada (defaults y validación modificados por 0021)
 - **Fecha:** 2026-10-23
 - **Decidido por:** Equipo backend de Analítica
 - **Alcance:** plantillas de `nest-base` (`templates/config/`, `eslint.boundaries.mjs`, `eslint.config.mjs`), `init.sh`, AGENTS.md §13 y §14, `configuracion.md`
